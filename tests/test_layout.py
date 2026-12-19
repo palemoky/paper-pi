@@ -195,3 +195,63 @@ def test_layout_with_btc_placeholder(monkeypatch):
 
     assert isinstance(img, Image.Image)
     assert img.size == (800, 480)
+
+
+def test_footer_shows_caption_instead_of_duplicate_reset():
+    """A captioned usage column replaces its reset time and keeps the plain label."""
+    from unittest.mock import MagicMock
+
+    from PIL import ImageDraw
+
+    from src.layouts.components.footer import FooterComponent
+    from src.renderer.dashboard import DashboardRenderer
+
+    renderer = DashboardRenderer()
+    footer = FooterComponent(renderer)
+    drawn: list[str] = []
+    renderer.draw_centered_text = MagicMock(  # type: ignore[method-assign]
+        side_effect=lambda draw, x, y, text, **kwargs: drawn.append(text)
+    )
+    draw = ImageDraw.Draw(Image.new("1", (800, 480), 255))
+
+    footer.draw(
+        draw,
+        800,
+        week_prog=50,
+        commits={"day": 1, "week": 2, "month": 3, "year": 4},
+        btc_data={"usd": 1, "usd_24h_change": 0.0},
+        vps_data=10,
+        llm_usage={
+            "provider_name": "Claude",
+            "hourly_usage": 32,
+            "weekly_usage": 17,
+            "hourly_reset": "2d",
+            "weekly_reset": "2d",
+            "hourly_caption": "Fable",
+        },
+    )
+
+    assert {"Claude", "32%", "17%", "Fable", "2d"} <= set(drawn)
+    assert not any("|" in text for text in drawn)
+    assert drawn.count("2d") == 1
+
+
+def test_cross_font_shrinks_to_fit_quadrant():
+    """Text wider than a cross quadrant is drawn with a smaller font."""
+    from PIL import ImageDraw
+
+    from src.layouts.components.footer import FooterComponent
+    from src.renderer.dashboard import DashboardRenderer
+
+    renderer = DashboardRenderer()
+    footer = FooterComponent(renderer)
+    draw = ImageDraw.Draw(Image.new("1", (800, 480), 255))
+    if not hasattr(renderer.font_cross, "font_variant"):
+        return  # bitmap fallback font cannot be resized
+
+    assert footer._fit_cross_font(draw, "2d", 30) is renderer.font_cross
+    assert footer._fit_cross_font(draw, "100%", 30) is renderer.font_cross
+    fitted = footer._fit_cross_font(draw, "Fable", 30)
+    assert fitted.size < renderer.font_cross.size
+    assert draw.textlength("Fable", font=fitted) <= 44
+    assert footer._fit_cross_font(draw, "Preview", 30).size >= footer._CROSS_MIN_FONT_SIZE

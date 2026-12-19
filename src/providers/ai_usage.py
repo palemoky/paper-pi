@@ -121,7 +121,8 @@ async def get_claude_usage(client: httpx.AsyncClient) -> dict[str, int | str] | 
 
     Plans without a 5h window (``five_hour`` is null) report a model-scoped
     weekly limit instead (e.g. Fable). In that case the scoped limit takes the
-    ``hourly_*`` slot and ``label`` says what the two columns mean.
+    ``hourly_*`` slot and ``hourly_caption`` names it. Both limits reset
+    together, so the footer shows the caption in place of a second reset time.
 
     Returns:
         dict with keys {
@@ -129,7 +130,7 @@ async def get_claude_usage(client: httpx.AsyncClient) -> dict[str, int | str] | 
             "weekly_usage": int,
             "hourly_reset": str,
             "weekly_reset": str,
-            "label": str,  # only when the left slot is a scoped weekly limit
+            "hourly_caption": str,  # only when the left slot is a scoped weekly limit
         } or None when token is not configured.
     """
     token, is_configured = _resolve_token(
@@ -168,7 +169,7 @@ async def get_claude_usage(client: httpx.AsyncClient) -> dict[str, int | str] | 
             # No 5h window on this plan: show the model-scoped weekly limit instead.
             usage["hourly_usage"] = _parse_percent(_claude_window_percent(scoped_limit))
             usage["hourly_reset"] = _format_window_reset_left(scoped_limit)
-            usage["label"] = f"Claude {_claude_scope_name(scoped_limit)} | All"
+            usage["hourly_caption"] = _claude_scope_name(scoped_limit)
         return usage
     except httpx.HTTPStatusError as e:
         return _handle_status_error("Claude", token, e)

@@ -63,7 +63,7 @@ async def test_claude_usage_shows_scoped_limit_without_five_hour_window(
             {
                 "kind": "weekly_scoped",
                 "percent": 32,
-                "remaining_seconds": 3 * 3600,
+                "remaining_seconds": 2 * 24 * 3600,
                 "scope": {"model": {"id": None, "display_name": "Fable"}, "surface": None},
                 "is_active": True,
                 "scope_key": "fable",
@@ -80,9 +80,9 @@ async def test_claude_usage_shows_scoped_limit_without_five_hour_window(
         "provider_name": "Claude",
         "hourly_usage": 32,
         "weekly_usage": 17,
-        "hourly_reset": "3h",
+        "hourly_reset": "2d",
         "weekly_reset": "2d",
-        "label": "Claude Fable | All",
+        "hourly_caption": "Fable",
     }
 
 
