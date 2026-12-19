@@ -18,6 +18,12 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
+      # release.yml only runs on tags, so lint it here to catch mistakes before a release
+      - name: Lint workflows
+        uses: docker://rhysd/actionlint:1.7.12
+        with:
+          args: -color
+
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
@@ -49,10 +55,10 @@ jobs:
       - name: Generate test summary
         if: always()
         run: |
-          echo "### Test Results :test_tube:" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### Test Results :test_tube:" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
           if [ -f coverage.xml ]; then
-            echo "**Coverage report generated successfully**" >> $GITHUB_STEP_SUMMARY
+            echo "**Coverage report generated successfully**" >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Upload coverage to Codecov

@@ -74,7 +74,7 @@ class FooterComponent:
                 llm_usage.get("weekly_usage", llm_usage.get("weekly", 0))
             )
             left_item = {
-                "label": provider_name,
+                "label": str(llm_usage.get("label") or provider_name),
                 "value": self._build_cross_value(
                     "--" if hourly_usage is None else f"{hourly_usage}%",
                     "--" if weekly_usage is None else f"{weekly_usage}%",
