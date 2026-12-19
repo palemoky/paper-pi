@@ -3,7 +3,7 @@ name = "paper-pi"
 version = "0.2.0"
 description = "A personalized, asynchronous dashboard for Waveshare E-Ink displays"
 readme = "README.md"
-requires-python = ">=3.14"
+requires-python = ">=3.15"
 license = { text = "GPL-3.0-or-later" }
 authors = [
     { name = "Palemoky", email = "palemoky@gmail.com" }
@@ -13,7 +13,7 @@ classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
     "License :: OSI Approved :: GNU General Public License v3 or later (GPLv3+)",
-    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
 ]
 
 dependencies = [
@@ -62,7 +62,7 @@ packages = ["src"]
 # Ruff configuration - Fast Python linter and formatter
 [tool.ruff]
 line-length = 100
-target-version = "py314"
+target-version = "py315"
 exclude = ["src/lib"]  # Exclude third-party library code
 
 [tool.ruff.lint]
@@ -82,7 +82,7 @@ ignore = [
 
 # MyPy configuration - Static type checker for Python
 [tool.mypy]
-python_version = "3.14"
+python_version = "3.15"
 warn_return_any = false  # Disabled to reduce noise from third-party libraries
 warn_unused_configs = true
 exclude = ["src/lib"]  # Exclude third-party library code
