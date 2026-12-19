@@ -14,6 +14,10 @@ logger = logging.getLogger(__name__)
 class FooterComponent:
     """Handles rendering of the dashboard footer section."""
 
+    _CROSS_MIN_FONT_SIZE = 12
+    _CROSS_VALUE_GAP = 3  # px kept clear between a quadrant's value and the divider
+    _CROSS_CAPTION_GAP = 8  # a word reads heavier than digits, so it gets more room
+
     _CROSS_POSITIONS = (
         ("top_left", -1, -1),
         ("top_right", 1, -1),
@@ -74,11 +78,11 @@ class FooterComponent:
                 llm_usage.get("weekly_usage", llm_usage.get("weekly", 0))
             )
             left_item = {
-                "label": str(llm_usage.get("label") or provider_name),
+                "label": provider_name,
                 "value": self._build_cross_value(
                     "--" if hourly_usage is None else f"{hourly_usage}%",
                     "--" if weekly_usage is None else f"{weekly_usage}%",
-                    str(llm_usage.get("hourly_reset", "--")),
+                    str(llm_usage.get("hourly_caption") or llm_usage.get("hourly_reset", "--")),
                     str(llm_usage.get("weekly_reset", "--")),
                 ),
                 "type": "cross",
@@ -177,7 +181,7 @@ class FooterComponent:
                 text_x,
                 text_y,
                 text_value,
-                font=r.font_cross,
+                font=self._fit_cross_font(draw, text_value, quadrant_half_width=offset_x),
                 align_y_center=True,
             )
 
@@ -188,6 +192,28 @@ class FooterComponent:
             h_length=(offset_x + 20) * 2,
             v_length=(offset_y + 10) * 2,
         )
+
+    def _fit_cross_font(
+        self, draw: ImageDraw.ImageDraw, text: str, quadrant_half_width: int
+    ) -> Any:
+        """Return the cross font, shrunk until ``text`` fits its quadrant.
+
+        Values (numbers, percentages, reset times) only shrink when they would
+        touch the divider. A caption such as "Fable" is a word and is kept
+        further from it so it does not crowd the numbers.
+        """
+        gap = self._CROSS_CAPTION_GAP if text.isalpha() else self._CROSS_VALUE_GAP
+        max_width = (quadrant_half_width - gap) * 2
+        font = self.renderer.font_cross
+        size = getattr(font, "size", None)
+        if not isinstance(size, (int, float)) or not hasattr(font, "font_variant"):
+            return font  # bitmap fallback font cannot be resized
+
+        size = int(size)
+        while size > self._CROSS_MIN_FONT_SIZE and draw.textlength(text, font=font) > max_width:
+            size -= 1
+            font = font.font_variant(size=size)
+        return font
 
     def _build_cross_value(
         self, top_left: Any, top_right: Any, bottom_left: Any, bottom_right: Any
