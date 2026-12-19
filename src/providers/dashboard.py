@@ -7,6 +7,7 @@ Individual providers are in separate modules for better organization.
 import asyncio
 import json
 import logging
+import time
 
 import httpx
 import pendulum
@@ -14,7 +15,7 @@ import pendulum
 from ..config import HTTP_LIMITS, HTTP_TIMEOUT, Config
 from ..core.cache import cached
 from ..exceptions import ProviderError
-from .ai_usage import get_chatgpt_usage, get_claude_usage, get_kimi_usage
+from .ai_usage import get_chatgpt_usage, get_claude_usage, get_kimi_usage, is_usage_available
 from .btc import get_btc_data
 from .vps import get_vps_info
 
@@ -25,6 +26,10 @@ logger = logging.getLogger(__name__)
 
 GITHUB_GRAPHQL_URL = "https://api.github.com/graphql"
 AI_USAGE_ROTATION_ORDER = ("Claude", "ChatGPT", "Kimi")
+# How long a provider's last good usage may stand in for a failed fetch. Short on
+# purpose: reset countdowns ("3h", "2d") go stale along with the numbers.
+AI_USAGE_STALE_MAX_AGE = 3600
+AI_USAGE_LAST_GOOD_KEY = "ai_usage_last_good"
 
 
 # ===== GitHub Provider (kept here due to complexity) =====
@@ -391,31 +396,25 @@ class Dashboard:
             async with httpx.AsyncClient(limits=HTTP_LIMITS, timeout=HTTP_TIMEOUT) as client:
                 tasks = await _spawn(client)
 
-        # Get results with cache fallback
-        data["weather"] = self._get_with_cache_fallback(tasks["weather"], "weather", {})
-        data["github_commits"] = self._get_with_cache_fallback(tasks["github"], "github_commits", 0)
-        data["vps_usage"] = self._get_with_cache_fallback(tasks["vps"], "vps_usage", 0)
-        data["btc_price"] = self._get_with_cache_fallback(tasks["btc"], "btc_price", {})
-        data["claude_usage"] = self._get_with_cache_fallback(
-            tasks["claude_usage"], "claude_usage", None
+        # Get results with cache fallback. The cache file is read once here and
+        # written once at the end of the refresh (SD-card friendly).
+        cache = self.load_cache()
+        data["weather"] = self._get_with_cache_fallback(tasks["weather"], "weather", {}, cache)
+        data["github_commits"] = self._get_with_cache_fallback(
+            tasks["github"], "github_commits", 0, cache
         )
-        data["chatgpt_usage"] = self._get_with_cache_fallback(
-            tasks["chatgpt_usage"], "chatgpt_usage", None
-        )
-        data["kimi_usage"] = self._get_with_cache_fallback(tasks["kimi_usage"], "kimi_usage", None)
+        data["vps_usage"] = self._get_with_cache_fallback(tasks["vps"], "vps_usage", 0, cache)
+        data["btc_price"] = self._get_with_cache_fallback(tasks["btc"], "btc_price", {}, cache)
+        for key in ("claude_usage", "chatgpt_usage", "kimi_usage"):
+            usage = self._get_with_cache_fallback(tasks[key], key, None, cache)
+            data[key] = self._with_last_good_usage(usage, cache)
 
         # Rotate table display across configured providers on each refresh.
         selected_usage = self._select_rotating_ai_usage(
-            data.get("claude_usage"),
-            data.get("chatgpt_usage"),
-            data.get("kimi_usage"),
+            data["claude_usage"], data["chatgpt_usage"], data["kimi_usage"], cache
         )
         data["llm_usage"] = selected_usage
-        # Backward-compatibility for existing consumers/cache expecting this key.
-        data["claude_usage"] = selected_usage
-        data["ai_usage_last_provider"] = (
-            str(selected_usage.get("provider_name", "")) if isinstance(selected_usage, dict) else ""
-        )
+        data["ai_usage_last_provider"] = cache.get("ai_usage_last_provider", "")
 
         # Calculate week progress
         data["week_progress"] = get_week_progress()
@@ -452,11 +451,49 @@ class Dashboard:
             data["todo_must"] = []
             data["todo_optional"] = []
 
-        self.save_cache(data)
+        cache.update(data)
+        self.save_cache(cache)
         return data
 
-    def _select_rotating_ai_usage(self, claude_usage, chatgpt_usage, kimi_usage):
-        """Select one AI usage payload in round-robin order per refresh."""
+    def _with_last_good_usage(self, usage, cache):
+        """Swap a "--" usage payload for the provider's recent last good one.
+
+        Good payloads are remembered in ``cache`` per provider; a failed fetch
+        reuses the remembered one while it is younger than AI_USAGE_STALE_MAX_AGE.
+        """
+        if not isinstance(usage, dict):
+            return usage
+        provider_name = str(usage.get("provider_name", "")).strip()
+        if not provider_name:
+            return usage
+
+        last_good = cache.get(AI_USAGE_LAST_GOOD_KEY)
+        if not isinstance(last_good, dict):
+            last_good = cache[AI_USAGE_LAST_GOOD_KEY] = {}
+
+        now = time.time()
+        if is_usage_available(usage):
+            last_good[provider_name] = {"saved_at": now, "usage": usage}
+            return usage
+
+        entry = last_good.get(provider_name)
+        if not isinstance(entry, dict) or not isinstance(entry.get("usage"), dict):
+            return usage
+        try:
+            age = now - float(entry.get("saved_at", 0))
+        except TypeError, ValueError:
+            return usage
+        if 0 <= age <= AI_USAGE_STALE_MAX_AGE:
+            logger.info(f"{provider_name} usage unavailable, reusing value from {int(age)}s ago")
+            return entry["usage"]
+        return usage
+
+    def _select_rotating_ai_usage(self, claude_usage, chatgpt_usage, kimi_usage, cache):
+        """Select one AI usage payload in round-robin order per refresh.
+
+        Providers showing only the "--" fallback are skipped while at least one
+        other provider has real numbers. The choice is recorded in ``cache``.
+        """
         candidates = {}
         for usage in (claude_usage, chatgpt_usage, kimi_usage):
             if not isinstance(usage, dict):
@@ -465,32 +502,35 @@ class Dashboard:
             if provider_name:
                 candidates[provider_name] = usage
 
+        available = {name for name, usage in candidates.items() if is_usage_available(usage)}
+        if available:
+            candidates = {name: candidates[name] for name in available}
+
         ordered_providers = [name for name in AI_USAGE_ROTATION_ORDER if name in candidates]
         if not ordered_providers:
+            cache["ai_usage_last_provider"] = ""
             return None
 
-        cache = self.load_cache()
+        # Continue after the last shown provider even if it dropped out this round.
         last_provider = str(cache.get("ai_usage_last_provider", "")).strip()
+        selected_provider = ordered_providers[0]
+        if last_provider in AI_USAGE_ROTATION_ORDER:
+            start = AI_USAGE_ROTATION_ORDER.index(last_provider)
+            for offset in range(1, len(AI_USAGE_ROTATION_ORDER) + 1):
+                name = AI_USAGE_ROTATION_ORDER[(start + offset) % len(AI_USAGE_ROTATION_ORDER)]
+                if name in candidates:
+                    selected_provider = name
+                    break
 
-        if last_provider in ordered_providers:
-            next_index = (ordered_providers.index(last_provider) + 1) % len(ordered_providers)
-        else:
-            next_index = 0
-
-        selected_provider = ordered_providers[next_index]
         cache["ai_usage_last_provider"] = selected_provider
-        self.save_cache(cache)
         return candidates[selected_provider]
 
-    def _get_with_cache_fallback(self, task, key, default):
-        """Get result from task, use cache on failure."""
+    def _get_with_cache_fallback(self, task, key, default, cache):
+        """Get result from task and record it in ``cache``; use ``cache`` on failure."""
         try:
             result = task.result()
-            cache = self.load_cache()
-            cache[key] = result
-            self.save_cache(cache)
-            return result
         except Exception as e:
             logger.error(f"Failed to fetch {key}: {e}, using cache")
-            cache = self.load_cache()
             return cache.get(key, default)
+        cache[key] = result
+        return result

@@ -20,6 +20,18 @@ KIMI_USAGE_PATH = "/usages"
 _INVALID_TOKEN_BY_PROVIDER: dict[str, str] = {}
 
 
+# Statuses that mean the token itself was rejected. Anything else (429, 5xx, ...)
+# is transient and must not block requests until the token is rotated.
+_AUTH_FAILURE_STATUSES = frozenset({401, 403})
+
+
+def is_usage_available(usage: Any) -> bool:
+    """Return True when a usage payload carries real numbers, not the "--" fallback."""
+    if not isinstance(usage, dict):
+        return False
+    return not (usage.get("hourly_usage") == "--" and usage.get("weekly_usage") == "--")
+
+
 def _fallback_usage(provider_name: str) -> dict[str, int | str]:
     """Return a stable fallback payload used when token is invalid/expired."""
     return {
@@ -70,6 +82,29 @@ def _mark_invalid_token(provider_name: str, token: str) -> None:
     """Remember invalid token and skip future requests until token changes."""
     if token:
         _INVALID_TOKEN_BY_PROVIDER[provider_name] = token
+
+
+def _handle_status_error(
+    provider_name: str, token: str, error: httpx.HTTPStatusError
+) -> dict[str, int | str]:
+    """Log a non-200 usage response and return the fallback payload.
+
+    Only auth failures mark the token invalid (skipping requests until the
+    token sync rotates it); other statuses are retried on the next refresh.
+    """
+    status = error.response.status_code
+    if status in _AUTH_FAILURE_STATUSES:
+        _mark_invalid_token(provider_name, token)
+        logger.warning(
+            "%s usage API rejected the token (%s), waiting for refreshed token sync",
+            provider_name,
+            status,
+        )
+    else:
+        logger.warning(
+            "%s usage API returned %s, will retry on next refresh", provider_name, status
+        )
+    return _fallback_usage(provider_name)
 
 
 def _clear_invalid_token(provider_name: str, token: str) -> None:
@@ -136,12 +171,7 @@ async def get_claude_usage(client: httpx.AsyncClient) -> dict[str, int | str] | 
             usage["label"] = f"Claude {_claude_scope_name(scoped_limit)} | All"
         return usage
     except httpx.HTTPStatusError as e:
-        _mark_invalid_token("Claude", token)
-        logger.warning(
-            "Claude usage API returned non-200 (%s), waiting for refreshed token sync",
-            e.response.status_code,
-        )
-        return _fallback_usage("Claude")
+        return _handle_status_error("Claude", token, e)
     except Exception as e:
         logger.warning(f"Claude usage API unavailable, fallback to '--': {e}")
         return _fallback_usage("Claude")
@@ -203,12 +233,7 @@ async def get_chatgpt_usage(client: httpx.AsyncClient) -> dict[str, int | str] |
             "weekly_reset": _format_window_reset_left(secondary or {}),
         }
     except httpx.HTTPStatusError as e:
-        _mark_invalid_token("ChatGPT", token)
-        logger.warning(
-            "ChatGPT usage API returned non-200 (%s), waiting for refreshed token sync",
-            e.response.status_code,
-        )
-        return _fallback_usage("ChatGPT")
+        return _handle_status_error("ChatGPT", token, e)
     except Exception as e:
         logger.warning(f"ChatGPT usage API unavailable, fallback to '--': {e}")
         return _fallback_usage("ChatGPT")
@@ -259,12 +284,7 @@ async def get_kimi_usage(client: httpx.AsyncClient) -> dict[str, int | str] | No
             "weekly_reset": str(secondary.get("reset_text", "--")),
         }
     except httpx.HTTPStatusError as e:
-        _mark_invalid_token("Kimi", api_key)
-        logger.warning(
-            "Kimi usage API returned non-200 (%s), waiting for refreshed token sync",
-            e.response.status_code,
-        )
-        return _fallback_usage("Kimi")
+        return _handle_status_error("Kimi", api_key, e)
     except Exception as e:
         logger.warning(f"Kimi usage API unavailable, fallback to '--': {e}")
         return _fallback_usage("Kimi")

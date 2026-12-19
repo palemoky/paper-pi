@@ -5,12 +5,13 @@ fail-fast, so one failing child cancelled its siblings and re-raised before
 _get_with_cache_fallback ever ran, and main's loop skipped the display update.
 """
 
+import time
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
 from src.exceptions import ProviderError
-from src.providers.dashboard import Dashboard
+from src.providers.dashboard import AI_USAGE_STALE_MAX_AGE, Dashboard
 
 
 @pytest.fixture
@@ -120,3 +121,109 @@ class TestDashboardResilience:
         assert data["weather"] == {}
         assert data["github_commits"] == 0
         assert data["vps_usage"] == 0
+
+
+def _usage(provider, hourly=10, weekly=20):
+    return {
+        "provider_name": provider,
+        "hourly_usage": hourly,
+        "weekly_usage": weekly,
+        "hourly_reset": "3h",
+        "weekly_reset": "2d",
+    }
+
+
+def _unavailable(provider):
+    return _usage(provider, hourly="--", weekly="--") | {"hourly_reset": "--", "weekly_reset": "--"}
+
+
+class TestAiUsageFallback:
+    async def test_failed_fetch_reuses_recent_good_usage(self, dashboard):
+        """A transient usage failure should keep showing the last good numbers."""
+        first = await _fetch(dashboard, get_claude_usage=_usage("Claude", 32, 17))
+        assert first["llm_usage"]["hourly_usage"] == 32
+
+        second = await _fetch(dashboard, get_claude_usage=_unavailable("Claude"))
+
+        assert second["claude_usage"] == _usage("Claude", 32, 17)
+        assert second["llm_usage"] == _usage("Claude", 32, 17)
+
+    async def test_stale_good_usage_is_not_reused(self, dashboard):
+        """Numbers older than the max age are dropped in favour of "--"."""
+        await _fetch(dashboard, get_claude_usage=_usage("Claude", 32, 17))
+
+        later = time.time() + AI_USAGE_STALE_MAX_AGE + 1
+        with patch("src.providers.dashboard.time.time", return_value=later):
+            data = await _fetch(dashboard, get_claude_usage=_unavailable("Claude"))
+
+        assert data["llm_usage"] == _unavailable("Claude")
+
+    async def test_unavailable_usage_without_history_stays_unavailable(self, dashboard):
+        data = await _fetch(dashboard, get_claude_usage=_unavailable("Claude"))
+
+        assert data["llm_usage"] == _unavailable("Claude")
+
+
+class TestAiUsageRotation:
+    async def test_rotates_through_available_providers(self, dashboard):
+        providers = {
+            "get_claude_usage": _usage("Claude"),
+            "get_chatgpt_usage": _usage("ChatGPT"),
+            "get_kimi_usage": _usage("Kimi"),
+        }
+
+        shown = [
+            (await _fetch(dashboard, **providers))["llm_usage"]["provider_name"] for _ in range(4)
+        ]
+
+        assert shown == ["Claude", "ChatGPT", "Kimi", "Claude"]
+
+    async def test_skips_provider_without_data(self, dashboard):
+        """A provider stuck on "--" must not take a turn while others have data."""
+        providers = {
+            "get_claude_usage": _usage("Claude"),
+            "get_chatgpt_usage": _unavailable("ChatGPT"),
+            "get_kimi_usage": _usage("Kimi"),
+        }
+
+        shown = [
+            (await _fetch(dashboard, **providers))["llm_usage"]["provider_name"] for _ in range(4)
+        ]
+
+        assert shown == ["Claude", "Kimi", "Claude", "Kimi"]
+
+    async def test_shows_unavailable_provider_when_nothing_else_has_data(self, dashboard):
+        data = await _fetch(
+            dashboard,
+            get_claude_usage=_unavailable("Claude"),
+            get_chatgpt_usage=_unavailable("ChatGPT"),
+        )
+
+        assert data["llm_usage"] == _unavailable("Claude")
+
+    async def test_no_configured_provider_yields_none(self, dashboard):
+        data = await _fetch(dashboard, get_claude_usage=None)
+
+        assert data["llm_usage"] is None
+        assert data["ai_usage_last_provider"] == ""
+
+
+class TestCacheWrites:
+    async def test_refresh_reads_and_writes_cache_file_once(self, dashboard):
+        """One refresh should cost one cache read and one write (SD card wear)."""
+        with (
+            patch.object(dashboard, "load_cache", wraps=dashboard.load_cache) as load,
+            patch.object(dashboard, "save_cache", wraps=dashboard.save_cache) as save,
+        ):
+            await _fetch(dashboard, get_claude_usage=_usage("Claude"))
+
+        assert load.call_count == 1
+        assert save.call_count == 1
+
+    async def test_cache_keeps_last_good_usage_between_refreshes(self, dashboard):
+        await _fetch(dashboard, get_claude_usage=_usage("Claude", 32, 17))
+
+        cache = dashboard.load_cache()
+
+        assert cache["ai_usage_last_good"]["Claude"]["usage"] == _usage("Claude", 32, 17)
+        assert cache["ai_usage_last_provider"] == "Claude"
