@@ -41,6 +41,51 @@ async def test_claude_usage_uses_token_file(monkeypatch, tmp_path: Path):
 
 
 @pytest.mark.asyncio
+async def test_claude_usage_shows_scoped_limit_without_five_hour_window(
+    monkeypatch, tmp_path: Path
+):
+    """Plans with no 5h window should surface the model-scoped weekly limit."""
+    token_file = tmp_path / "claude_oauth_token"
+    token_file.write_text("file-token\n", encoding="utf-8")
+
+    monkeypatch.setattr(Config.api, "claude_oauth_token_file", str(token_file))
+    monkeypatch.setattr(Config.api, "claude_oauth_token", "")
+
+    ai_usage._INVALID_TOKEN_BY_PROVIDER.clear()
+    await ai_usage.get_claude_usage.cache.clear()
+
+    payload = {
+        "five_hour": None,
+        "seven_day": {"utilization": 17.0, "remaining_seconds": 2 * 24 * 3600},
+        "limits": [
+            {"kind": "weekly_all", "percent": 17, "remaining_seconds": 2 * 24 * 3600},
+            {
+                "kind": "weekly_scoped",
+                "percent": 32,
+                "remaining_seconds": 3 * 3600,
+                "scope": {"model": {"id": None, "display_name": "Fable"}, "surface": None},
+                "is_active": True,
+                "scope_key": "fable",
+            },
+        ],
+    }
+    request = httpx.Request("GET", "https://api.anthropic.com/api/oauth/usage")
+    client = MagicMock()
+    client.get = AsyncMock(return_value=httpx.Response(200, request=request, json=payload))
+
+    result = await ai_usage.get_claude_usage(client)
+
+    assert result == {
+        "provider_name": "Claude",
+        "hourly_usage": 32,
+        "weekly_usage": 17,
+        "hourly_reset": "3h",
+        "weekly_reset": "2d",
+        "label": "Claude Fable | All",
+    }
+
+
+@pytest.mark.asyncio
 async def test_claude_usage_short_circuits_after_non_200(monkeypatch, tmp_path: Path):
     """After non-200, same token should be skipped until token rotates."""
     token_file = tmp_path / "claude_oauth_token"

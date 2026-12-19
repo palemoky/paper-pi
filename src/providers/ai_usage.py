@@ -84,12 +84,17 @@ def _clear_invalid_token(provider_name: str, token: str) -> None:
 async def get_claude_usage(client: httpx.AsyncClient) -> dict[str, int | str] | None:
     """Fetch Claude Code usage and reset windows for 5h and weekly periods.
 
+    Plans without a 5h window (``five_hour`` is null) report a model-scoped
+    weekly limit instead (e.g. Fable). In that case the scoped limit takes the
+    ``hourly_*`` slot and ``label`` says what the two columns mean.
+
     Returns:
         dict with keys {
             "hourly_usage": int,
             "weekly_usage": int,
             "hourly_reset": str,
             "weekly_reset": str,
+            "label": str,  # only when the left slot is a scoped weekly limit
         } or None when token is not configured.
     """
     token, is_configured = _resolve_token(
@@ -113,20 +118,23 @@ async def get_claude_usage(client: httpx.AsyncClient) -> dict[str, int | str] | 
         payload: dict[str, Any] = res.json()
 
         hourly_window = payload.get("five_hour") or payload.get("hourly") or {}
-        seven_day_window = payload.get("seven_day") or {}
+        seven_day_window = payload.get("seven_day") or _find_claude_limit(payload, "weekly_all")
 
-        hourly_usage_raw = hourly_window.get("utilization", 0)
-        weekly_usage_raw = seven_day_window.get("utilization", 0)
-
-        hourly_usage = max(0, min(100, int(float(hourly_usage_raw))))
-        weekly_usage = max(0, min(100, int(float(weekly_usage_raw))))
-        return {
+        usage: dict[str, int | str] = {
             "provider_name": "Claude",
-            "hourly_usage": hourly_usage,
-            "weekly_usage": weekly_usage,
+            "hourly_usage": _parse_percent(hourly_window.get("utilization", 0)),
+            "weekly_usage": _parse_percent(_claude_window_percent(seven_day_window)),
             "hourly_reset": _format_window_reset_left(hourly_window),
             "weekly_reset": _format_window_reset_left(seven_day_window),
         }
+
+        scoped_limit = _find_claude_limit(payload, "weekly_scoped")
+        if not hourly_window and scoped_limit:
+            # No 5h window on this plan: show the model-scoped weekly limit instead.
+            usage["hourly_usage"] = _parse_percent(_claude_window_percent(scoped_limit))
+            usage["hourly_reset"] = _format_window_reset_left(scoped_limit)
+            usage["label"] = f"Claude {_claude_scope_name(scoped_limit)} | All"
+        return usage
     except httpx.HTTPStatusError as e:
         _mark_invalid_token("Claude", token)
         logger.warning(
@@ -401,6 +409,33 @@ def _extract_chatgpt_windows(
         return primary, secondary
 
     return _normalize_chatgpt_window(payload), None
+
+
+def _find_claude_limit(payload: dict[str, Any], kind: str) -> dict[str, Any]:
+    """Return the entry of Claude's ``limits`` list with the given kind, or {}.
+
+    Prefers the entry flagged ``is_active`` when several share the kind.
+    """
+    limits = payload.get("limits")
+    if not isinstance(limits, list):
+        return {}
+    matches = [item for item in limits if isinstance(item, dict) and item.get("kind") == kind]
+    if not matches:
+        return {}
+    return next((item for item in matches if item.get("is_active")), matches[0])
+
+
+def _claude_window_percent(window: dict[str, Any]) -> Any:
+    """Read used percent from a legacy window (utilization) or a limits entry (percent)."""
+    return window.get("utilization", window.get("percent", 0))
+
+
+def _claude_scope_name(limit: dict[str, Any]) -> str:
+    """Return the model name a scoped Claude limit applies to (e.g. "Fable")."""
+    scope = limit.get("scope")
+    model = scope.get("model") if isinstance(scope, dict) else None
+    name = model.get("display_name") if isinstance(model, dict) else None
+    return str(name or limit.get("scope_key") or "Model").strip().title()
 
 
 def _normalize_optional_window(window: Any) -> dict[str, Any] | None:
