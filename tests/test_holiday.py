@@ -44,3 +44,54 @@ def test_no_holiday(monkeypatch):
     holiday = hm.get_holiday()
 
     assert holiday is None
+
+
+def test_holiday_uses_given_time(monkeypatch):
+    # 传入的时间优先于当前时间
+    monkeypatch.setattr(pendulum, "now", lambda tz=None: pendulum.datetime(2025, 6, 1, tz=tz))
+
+    holiday = HolidayManager().get_holiday(pendulum.datetime(2025, 10, 31, tz="Asia/Shanghai"))
+
+    assert holiday is not None
+    assert holiday["name"] == "Halloween"
+
+
+def test_holiday_programmers_day():
+    holiday = HolidayManager().get_holiday(pendulum.datetime(2025, 10, 24, tz="Asia/Shanghai"))
+
+    assert holiday is not None
+    assert holiday["name"] == "Programmer's Day"
+
+
+def test_holiday_lunar_festivals():
+    # 2025 年的农历节日对应的公历日期
+    expected = {
+        (2025, 2, 12): "Lantern Festival",  # 正月十五
+        (2025, 5, 31): "Dragon Boat Festival",  # 五月初五
+        (2025, 8, 29): "Qixi",  # 七月初七
+        (2025, 10, 6): "Mid-Autumn",  # 八月十五
+        (2025, 10, 29): "Double Ninth",  # 九月初九
+    }
+
+    for (year, month, day), name in expected.items():
+        holiday = HolidayManager().get_holiday(
+            pendulum.datetime(year, month, day, tz="Asia/Shanghai")
+        )
+        assert holiday is not None, name
+        assert holiday["name"] == name
+
+
+def test_holiday_skips_leap_month():
+    # 2028 年闰五月：五月初五是端午，闰五月初五不是
+    tz = "Asia/Shanghai"
+    assert HolidayManager().get_holiday(pendulum.datetime(2028, 5, 28, tz=tz)) is not None
+    assert HolidayManager().get_holiday(pendulum.datetime(2028, 6, 27, tz=tz)) is None
+
+
+def test_holiday_icons_have_image_files():
+    # 每个 PNG 图标都必须存在，否则会静默退化成星形
+    from src.config import BASE_DIR
+    from src.renderer.icons.holiday import IMAGE_ICONS
+
+    for icon in IMAGE_ICONS:
+        assert (BASE_DIR / "resources/icons/holidays" / f"{icon}.png").exists(), icon

@@ -7,6 +7,24 @@ import math
 
 from src.config import BASE_DIR
 
+# Icons rendered from resources/icons/holidays/<name>.png
+IMAGE_ICONS = frozenset(
+    {
+        "love",
+        "lantern",
+        "mooncake",
+        "firecracker",
+        "celebration",
+        "firework",
+        "tangyuan",
+        "zongzi",
+        "lovebirds",
+        "chrysanthemum",
+        "pumpkin",
+        "coding",
+    }
+)
+
 
 class HolidayIcons:
     """Handles holiday icon rendering."""
@@ -179,42 +197,22 @@ class HolidayIcons:
         draw.rectangle((16, 16, width - 16, height - 16), outline=0, width=2)
 
         # Draw icon if specified
-        icon_path = f"{BASE_DIR}/resources/icons/holidays/"
         if icon_type:
             icon_y = center_y - 50
-            match icon_type:
-                case "birthday":
-                    self.draw_cake(draw, center_x, icon_y, size=80)
-                case "heart":
-                    self.draw_heart(draw, center_x, icon_y, size=80)
-                case "love":
-                    # Use love.png image for Valentine's Day
-                    self.draw_image_icon(draw, center_x, icon_y, f"{icon_path}/love.png", size=100)
-                case "lantern":
-                    # Use image instead of drawing for better quality
-                    self.draw_image_icon(
-                        draw, center_x, icon_y, f"{icon_path}/lantern.png", size=100
-                    )
-                case "mooncake":
-                    self.draw_image_icon(
-                        draw, center_x, icon_y, f"{icon_path}/mooncake.png", size=100
-                    )
-                case "firecracker":
-                    self.draw_image_icon(
-                        draw, center_x, icon_y, f"{icon_path}/firecracker.png", size=100
-                    )
-                case "celebration":
-                    self.draw_image_icon(
-                        draw, center_x, icon_y, f"{icon_path}/celebration.png", size=100
-                    )
-                case "tree":
-                    self.draw_tree(draw, center_x, icon_y, size=80)
-                case "firework":
-                    self.draw_image_icon(
-                        draw, center_x, icon_y, f"{icon_path}/firework.png", size=100
-                    )
-                case _:
-                    self.draw_star(draw, center_x, icon_y, size=80)
+            if icon_type in IMAGE_ICONS:
+                # PNG icons give better quality than hand-drawn shapes
+                icon_file = f"{BASE_DIR}/resources/icons/holidays/{icon_type}.png"
+                self.draw_image_icon(draw, center_x, icon_y, icon_file, size=100)
+            else:
+                match icon_type:
+                    case "birthday":
+                        self.draw_cake(draw, center_x, icon_y, size=80)
+                    case "heart":
+                        self.draw_heart(draw, center_x, icon_y, size=80)
+                    case "tree":
+                        self.draw_tree(draw, center_x, icon_y, size=80)
+                    case _:
+                        self.draw_star(draw, center_x, icon_y, size=80)
 
         # Draw title and message
         if font_l and font_m:

@@ -70,11 +70,47 @@ def get_mock_holiday_data(holiday_name: str = "Spring Festival") -> dict:
             "message": "Love & Romance",
             "icon": "love",
         },
+        "Lantern Festival": {
+            "name": "Lantern Festival",
+            "title": "Happy Lantern Festival!",
+            "message": "Tangyuan & Reunion",
+            "icon": "tangyuan",
+        },
+        "Dragon Boat Festival": {
+            "name": "Dragon Boat Festival",
+            "title": "Dragon Boat Festival",
+            "message": "Zongzi & Dragon Boats",
+            "icon": "zongzi",
+        },
+        "Qixi": {
+            "name": "Qixi",
+            "title": "Happy Qixi Festival!",
+            "message": "Across the Milky Way",
+            "icon": "lovebirds",
+        },
         "Mid-Autumn": {
             "name": "Mid-Autumn",
             "title": "Mid-Autumn Festival",
             "message": "Mooncake & Family",
             "icon": "mooncake",
+        },
+        "Double Ninth": {
+            "name": "Double Ninth",
+            "title": "Double Ninth Festival",
+            "message": "Climb High, See Far",
+            "icon": "chrysanthemum",
+        },
+        "Programmer's Day": {
+            "name": "Programmer's Day",
+            "title": "Happy Programmer's Day!",
+            "message": "Hello, World!",
+            "icon": "coding",
+        },
+        "Halloween": {
+            "name": "Halloween",
+            "title": "Happy Halloween!",
+            "message": "Trick or Treat",
+            "icon": "pumpkin",
         },
         "Christmas": {
             "name": "Christmas",

@@ -9,6 +9,7 @@ import pendulum
 from PIL import Image, ImageDraw
 
 from src.config import Config, _seconds_until_midnight
+from src.core.display_controller import DisplayController
 from src.core.display_mode import DisplayMode, register_mode
 from src.layouts.holiday import HolidayManager
 from src.layouts.poetry import PoetryLayout
@@ -30,13 +31,12 @@ class HolidayMode(DisplayMode):
 
     @property
     def refresh_interval(self) -> int:
-        # Dynamically calculate seconds until midnight to ensure accurate countdown
-        return _seconds_until_midnight(Config.hardware.timezone)
+        # Until midnight, or until the current HOLIDAY_TIME_SLOTS slot ends
+        return DisplayController().get_refresh_interval("holiday")
 
     def should_activate(self, **kwargs) -> bool:
-        """Activate if today is a configured holiday."""
-        holiday_manager = HolidayManager()
-        return holiday_manager.get_holiday() is not None
+        """Activate if today is a configured holiday, within HOLIDAY_TIME_SLOTS."""
+        return DisplayController().get_current_mode() == "holiday"
 
     async def fetch_data(self, **kwargs) -> dict:
         """Fetch holiday data."""
@@ -165,11 +165,9 @@ class WallpaperMode(DisplayMode):
 
     @property
     def refresh_interval(self) -> int:
-        # If wallpaper name is specified, use configured interval
-        # If random, use configured interval or fallback to 1 hour
-        if Config.display.wallpaper_name:
-            return Config.display.refresh_interval_wallpaper
-        return Config.display.refresh_interval_wallpaper or 3600
+        # Configured interval; when it is 0, a named wallpaper waits until
+        # midnight and a random one rotates hourly
+        return DisplayController().get_refresh_interval("wallpaper")
 
     async def fetch_data(self, **kwargs) -> dict:
         """No data needed for wallpaper mode."""
