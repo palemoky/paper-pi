@@ -15,7 +15,7 @@ class TimeSlot:
 
     Attributes:
         start: Start hour (0-23)
-        end: End hour (0-23, can be 0 for cross-day slots)
+        end: End hour (0-24, exclusive; smaller than start for cross-day slots)
     """
 
     start: int
@@ -25,8 +25,8 @@ class TimeSlot:
         """Validate time slot values."""
         if not (0 <= self.start <= 23):
             raise ValueError(f"Start hour must be 0-23, got {self.start}")
-        if not (0 <= self.end <= 23):
-            raise ValueError(f"End hour must be 0-23, got {self.end}")
+        if not (0 <= self.end <= 24):
+            raise ValueError(f"End hour must be 0-24, got {self.end}")
 
     def contains(self, hour: int) -> bool:
         """Check if an hour is within this time slot.
@@ -89,10 +89,6 @@ class TimeSlots:
                 start = int(start_str)
                 end = int(end_str)
 
-                # Handle end=24 as midnight (0)
-                if end == 24:
-                    end = 0
-
                 slots.append(TimeSlot(start, end))
 
         except (ValueError, AttributeError) as e:
@@ -114,6 +110,22 @@ class TimeSlots:
             raise ValueError(f"Hour must be 0-23, got {hour}")
 
         return any(slot.contains(hour) for slot in self.slots)
+
+    def next_change_hour(self, hour: int) -> int | None:
+        """Find the next hour today at which slot membership flips.
+
+        Args:
+            hour: Current hour (0-23)
+
+        Returns:
+            The first hour after ``hour`` (up to 23) whose membership differs
+            from ``hour``'s, or None if it stays the same until midnight
+        """
+        current = self.contains_hour(hour)
+        for later in range(hour + 1, 24):
+            if self.contains_hour(later) != current:
+                return later
+        return None
 
     def __bool__(self) -> bool:
         """Check if any slots are defined."""

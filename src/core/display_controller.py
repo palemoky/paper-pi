@@ -9,6 +9,7 @@ import logging
 import pendulum
 
 from src.config import Config, _seconds_until_midnight
+from src.core.time_slots import TimeSlots
 from src.layouts.holiday import HolidayManager
 
 logger = logging.getLogger(__name__)
@@ -40,7 +41,8 @@ class DisplayController:
         """Determine current display mode based on time and configuration.
 
         Priority order:
-        1. Holiday mode (if today is a configured holiday)
+        1. Holiday mode (if today is a configured holiday and the current hour
+           is within HOLIDAY_TIME_SLOTS; an empty setting means all day)
         2. Year-end mode (if December 31st)
         3. Configured display mode
 
@@ -55,9 +57,12 @@ class DisplayController:
 
         # Check for holiday
         holiday_manager = HolidayManager()
-        if holiday_manager.get_holiday():
-            logger.info("🎉 Holiday detected, using holiday mode")
-            return "holiday"
+        if holiday_manager.get_holiday(now):
+            slots = TimeSlots(self.config.display.holiday_time_slots)
+            if not slots or slots.contains_hour(now.hour):
+                logger.info("🎉 Holiday detected, using holiday mode")
+                return "holiday"
+            logger.debug(f"Holiday detected, but outside holiday time slots ({slots})")
 
         # Check for year-end (December 31st)
         if now.month == 12 and now.day == 31:
@@ -67,28 +72,58 @@ class DisplayController:
         # Use configured mode
         return self.config.display.mode
 
-    def get_refresh_interval(self, mode: str) -> int:
+    def get_refresh_interval(self, mode: str, now: pendulum.DateTime | None = None) -> int:
         """Get refresh interval for a display mode.
 
         Args:
             mode: Display mode name
+            now: Current time (defaults to now in configured timezone)
 
         Returns:
             Refresh interval in seconds
         """
+        if now is None:
+            now = pendulum.now(self.config.hardware.timezone)
+
         # For holiday and year_end modes, dynamically calculate seconds until midnight
         if mode in ("holiday", "year_end"):
             interval = _seconds_until_midnight(self.config.hardware.timezone)
-            logger.debug(f"Refresh interval for mode '{mode}': {interval}s (until midnight)")
-            return interval
+        else:
+            interval_map = {
+                "dashboard": self.config.display.refresh_interval_dashboard,
+                "quote": self.config.display.refresh_interval_quote,
+                "poetry": self.config.display.refresh_interval_poetry,
+                "wallpaper": self.config.display.refresh_interval_wallpaper,
+            }
+            interval = interval_map.get(mode, self.config.hardware.refresh_interval)
 
-        interval_map = {
-            "dashboard": self.config.display.refresh_interval_dashboard,
-            "quote": self.config.display.refresh_interval_quote,
-            "poetry": self.config.display.refresh_interval_poetry,
-            "wallpaper": self.config.display.refresh_interval_wallpaper,
-        }
+        # Wake up in time for the holiday greeting to appear or give way
+        switch = self._seconds_until_holiday_switch(now)
+        if switch is not None and switch < interval:
+            logger.debug(f"Refresh interval for mode '{mode}': {switch}s (holiday time slot)")
+            return switch
 
-        interval = interval_map.get(mode, self.config.hardware.refresh_interval)
         logger.debug(f"Refresh interval for mode '{mode}': {interval}s")
         return interval
+
+    def _seconds_until_holiday_switch(self, now: pendulum.DateTime) -> int | None:
+        """Seconds until today's holiday greeting next turns on or off.
+
+        Args:
+            now: Current time
+
+        Returns:
+            Seconds until the next HOLIDAY_TIME_SLOTS boundary today (plus a
+            one-minute margin, like the midnight refresh), or None if today is
+            not a holiday or the greeting does not change again before midnight
+        """
+        slots = TimeSlots(self.config.display.holiday_time_slots)
+        if not slots or not HolidayManager().get_holiday(now):
+            return None
+
+        change_hour = slots.next_change_hour(now.hour)
+        if change_hour is None:
+            return None
+
+        switch_at = now.set(hour=change_hour, minute=0, second=0, microsecond=0)
+        return int((switch_at - now).total_seconds()) + 60

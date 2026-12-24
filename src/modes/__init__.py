@@ -9,6 +9,7 @@ import pendulum
 from PIL import Image, ImageDraw
 
 from src.config import Config, _seconds_until_midnight
+from src.core.display_controller import DisplayController
 from src.core.display_mode import DisplayMode, register_mode
 from src.layouts.holiday import HolidayManager
 from src.layouts.poetry import PoetryLayout
@@ -30,13 +31,12 @@ class HolidayMode(DisplayMode):
 
     @property
     def refresh_interval(self) -> int:
-        # Dynamically calculate seconds until midnight to ensure accurate countdown
-        return _seconds_until_midnight(Config.hardware.timezone)
+        # Until midnight, or until the current HOLIDAY_TIME_SLOTS slot ends
+        return DisplayController().get_refresh_interval("holiday")
 
     def should_activate(self, **kwargs) -> bool:
-        """Activate if today is a configured holiday."""
-        holiday_manager = HolidayManager()
-        return holiday_manager.get_holiday() is not None
+        """Activate if today is a configured holiday, within HOLIDAY_TIME_SLOTS."""
+        return DisplayController().get_current_mode() == "holiday"
 
     async def fetch_data(self, **kwargs) -> dict:
         """Fetch holiday data."""

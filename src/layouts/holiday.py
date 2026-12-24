@@ -20,14 +20,17 @@ class HolidayManager:
     def __init__(self):
         pass
 
-    def get_holiday(self) -> dict[str, str] | None:
+    def get_holiday(self, now: pendulum.DateTime | None = None) -> dict[str, str] | None:
         """
         检查今天是否是特殊节日
+        Args:
+            now: 用于判断的时间，默认取配置时区的当前时间
         Returns:
             dict or None: 如果是节日，返回 {'name': 'Birthday', 'icon': 'cake', 'message': 'Happy Birthday!'}
                           否则返回 None
         """
-        now = pendulum.now(Config.hardware.timezone)
+        if now is None:
+            now = pendulum.now(Config.hardware.timezone)
         today_str = now.format("MM-DD")
         lunar = LunarDate.from_solar_date(now.year, now.month, now.day)
 
@@ -84,6 +87,18 @@ class HolidayManager:
                 "message": "Love & Romance",
                 "icon": "love",
             },
+            "10-24": {
+                "name": "Programmer's Day",
+                "title": "Happy Programmer's Day!",
+                "message": "Hello, World!",
+                "icon": "coding",
+            },
+            "10-31": {
+                "name": "Halloween",
+                "title": "Happy Halloween!",
+                "message": "Trick or Treat",
+                "icon": "pumpkin",
+            },
             # "12-31": {
             #     "name": "New Year's Eve",
             #     "title": f"Goodbye {now.year}!",
@@ -109,16 +124,41 @@ class HolidayManager:
                 "message": "Spring Festival",
                 "icon": "lantern",
             },
+            (1, 15): {
+                "name": "Lantern Festival",
+                "title": "Happy Lantern Festival!",
+                "message": "Tangyuan & Reunion",
+                "icon": "tangyuan",
+            },
+            (5, 5): {
+                "name": "Dragon Boat Festival",
+                "title": "Dragon Boat Festival",
+                "message": "Zongzi & Dragon Boats",
+                "icon": "zongzi",
+            },
+            (7, 7): {
+                "name": "Qixi",
+                "title": "Happy Qixi Festival!",
+                "message": "Across the Milky Way",
+                "icon": "lovebirds",
+            },
             (8, 15): {
                 "name": "Mid-Autumn",
                 "title": "Mid-Autumn Festival",
                 "message": "Mooncake & Family",
                 "icon": "mooncake",
             },
+            (9, 9): {
+                "name": "Double Ninth",
+                "title": "Double Ninth Festival",
+                "message": "Climb High, See Far",
+                "icon": "chrysanthemum",
+            },
         }
 
+        # 闰月不重复过节（例如闰五月初五不是端午）
         lunar_key = (lunar.month, lunar.day)
-        if lunar_key in lunar_holidays:
+        if not lunar.leap and lunar_key in lunar_holidays:
             return lunar_holidays[lunar_key]
 
         # 6. 特殊逻辑：除夕 (需要计算明天是否是正月初一)

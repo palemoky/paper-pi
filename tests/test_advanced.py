@@ -93,6 +93,20 @@ class TestTimeSlots:
         assert slots.contains_hour(20)
         assert not slots.contains_hour(15)
 
+    def test_full_day_slot(self):
+        """Test that 0-24 covers the whole day."""
+        slots = TimeSlots("0-24")
+        assert all(slots.contains_hour(hour) for hour in range(24))
+
+    def test_next_change_hour(self):
+        """Test finding the next hour at which membership flips."""
+        slots = TimeSlots("0-12,18-24")
+        assert slots.next_change_hour(9) == 12
+        assert slots.next_change_hour(12) == 18
+        assert slots.next_change_hour(17) == 18
+        assert slots.next_change_hour(18) is None
+        assert TimeSlots("0-24").next_change_hour(0) is None
+
     def test_cross_day_slots(self):
         """Test cross-day time slots."""
         slots = TimeSlots("20-8")

@@ -95,9 +95,10 @@ docker-compose up -d
 - **Year-End Summary** - Automatic GitHub contribution summary on Dec 31st
 - **Holiday Detection** - Auto-displays greetings for:
   - Birthdays & Anniversaries (configurable)
-  - Lunar New Year (Spring Festival)
-  - Mid-Autumn Festival
-  - New Year's Day & Christmas
+  - Lunar New Year (Spring Festival) & Lunar New Year's Eve
+  - Lantern, Dragon Boat, Qixi, Mid-Autumn & Double Ninth Festivals
+  - New Year's Day, Valentine's Day, Programmer's Day (10-24), Halloween & Christmas
+  - Limit greetings to certain hours with `HOLIDAY_TIME_SLOTS` (e.g. `0-12,18-24`)
 - **Time-based Switching** - Configurable time slots for TODO lists vs HackerNews
 - **Quiet Hours** - Configurable sleep period (e.g., 1 AM - 6 AM)
 - **Grayscale Support** - 4-level grayscale for enhanced visual quality (white/light gray/dark gray/black)

@@ -101,6 +101,12 @@ class DisplayConfig(BaseModel):
     todo_time_slots: str = Field(
         default="0-12,18-24", description="Time slots for TODO display (hour ranges)"
     )
+    # Time slots for holiday greetings (same format as todo_time_slots)
+    # Outside these hours the configured display mode is shown, even on a holiday
+    holiday_time_slots: str = Field(
+        default="",
+        description="Time slots for holiday greetings (hour ranges, empty = all day)",
+    )
     # Poetry API configuration (uses hosted API by default)
     poetry_api_url: str = Field(
         default=DEFAULT_POETRY_API_URL,
@@ -132,6 +138,7 @@ class DisplayConfig(BaseModel):
             hackernews_page_seconds=int(os.getenv("HACKERNEWS_PAGE_SECONDS", "30")),
             hackernews_stories_per_page=int(os.getenv("HACKERNEWS_STORIES_PER_PAGE", "5")),
             todo_time_slots=os.getenv("TODO_TIME_SLOTS", "0-12,18-24"),
+            holiday_time_slots=os.getenv("HOLIDAY_TIME_SLOTS", ""),
             poetry_api_url=os.getenv("POETRY_API_URL", DEFAULT_POETRY_API_URL),
         )
 
