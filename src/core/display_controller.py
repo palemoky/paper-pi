@@ -14,6 +14,9 @@ from src.layouts.holiday import HolidayManager
 
 logger = logging.getLogger(__name__)
 
+# How often a random wallpaper rotates when REFRESH_INTERVAL_WALLPAPER is 0
+RANDOM_WALLPAPER_INTERVAL = 3600
+
 
 class DisplayController:
     """Controls display mode selection and refresh intervals.
@@ -88,12 +91,13 @@ class DisplayController:
         # For holiday and year_end modes, dynamically calculate seconds until midnight
         if mode in ("holiday", "year_end"):
             interval = _seconds_until_midnight(self.config.hardware.timezone)
+        elif mode == "wallpaper":
+            interval = self._wallpaper_interval()
         else:
             interval_map = {
                 "dashboard": self.config.display.refresh_interval_dashboard,
                 "quote": self.config.display.refresh_interval_quote,
                 "poetry": self.config.display.refresh_interval_poetry,
-                "wallpaper": self.config.display.refresh_interval_wallpaper,
             }
             interval = interval_map.get(mode, self.config.hardware.refresh_interval)
 
@@ -105,6 +109,22 @@ class DisplayController:
 
         logger.debug(f"Refresh interval for mode '{mode}': {interval}s")
         return interval
+
+    def _wallpaper_interval(self) -> int:
+        """Refresh interval for wallpaper mode.
+
+        A configured interval of 0 means "no periodic refresh". The main loop
+        cannot wait for zero seconds (it would redraw the panel non-stop), so:
+        - a named wallpaper is static: wait until midnight, when the mode is
+          re-evaluated for holidays and the year-end summary
+        - a random wallpaper rotates hourly
+        """
+        interval = self.config.display.refresh_interval_wallpaper
+        if interval > 0:
+            return interval
+        if self.config.display.wallpaper_name:
+            return _seconds_until_midnight(self.config.hardware.timezone)
+        return RANDOM_WALLPAPER_INTERVAL
 
     def _seconds_until_holiday_switch(self, now: pendulum.DateTime) -> int | None:
         """Seconds until today's holiday greeting next turns on or off.

@@ -165,11 +165,9 @@ class WallpaperMode(DisplayMode):
 
     @property
     def refresh_interval(self) -> int:
-        # If wallpaper name is specified, use configured interval
-        # If random, use configured interval or fallback to 1 hour
-        if Config.display.wallpaper_name:
-            return Config.display.refresh_interval_wallpaper
-        return Config.display.refresh_interval_wallpaper or 3600
+        # Configured interval; when it is 0, a named wallpaper waits until
+        # midnight and a random one rotates hourly
+        return DisplayController().get_refresh_interval("wallpaper")
 
     async def fetch_data(self, **kwargs) -> dict:
         """No data needed for wallpaper mode."""

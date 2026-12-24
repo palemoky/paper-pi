@@ -73,7 +73,10 @@ class DisplayConfig(BaseModel):
     )
     refresh_interval_wallpaper: int = Field(
         default=0,
-        description="Wallpaper mode refresh interval in seconds (0 = no refresh for static wallpaper)",
+        description=(
+            "Wallpaper mode refresh interval in seconds (0 = no periodic refresh: "
+            "a named wallpaper is redrawn once a day after midnight, a random one hourly)"
+        ),
         ge=0,
     )
     refresh_interval_holiday: int = Field(

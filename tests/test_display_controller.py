@@ -143,3 +143,31 @@ class TestHolidayTimeSlots:
 
         now = pendulum.datetime(2025, 6, 1, 11, 58, tz="Asia/Shanghai")
         assert controller.get_refresh_interval("dashboard", now) == 600
+
+
+class TestWallpaperInterval:
+    """Tests for wallpaper mode's refresh interval, where 0 means no periodic refresh."""
+
+    def _controller(self, mocker, monkeypatch, interval, name):
+        mocker.patch("src.core.display_controller.HolidayManager.get_holiday", return_value=None)
+        mocker.patch("src.core.display_controller._seconds_until_midnight", return_value=4321)
+        controller = DisplayController()
+        monkeypatch.setattr(controller.config.display, "refresh_interval_wallpaper", interval)
+        monkeypatch.setattr(controller.config.display, "wallpaper_name", name)
+        return controller
+
+    def test_configured_interval_is_used(self, mocker, monkeypatch):
+        controller = self._controller(mocker, monkeypatch, 1800, "cat")
+        assert controller.get_refresh_interval("wallpaper") == 1800
+
+        controller = self._controller(mocker, monkeypatch, 1800, "")
+        assert controller.get_refresh_interval("wallpaper") == 1800
+
+    def test_static_wallpaper_waits_until_midnight(self, mocker, monkeypatch):
+        """0 must never reach the main loop: a zero wait redraws the panel non-stop."""
+        controller = self._controller(mocker, monkeypatch, 0, "cat")
+        assert controller.get_refresh_interval("wallpaper") == 4321
+
+    def test_random_wallpaper_rotates_hourly(self, mocker, monkeypatch):
+        controller = self._controller(mocker, monkeypatch, 0, "")
+        assert controller.get_refresh_interval("wallpaper") == 3600
