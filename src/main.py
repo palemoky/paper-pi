@@ -22,6 +22,7 @@ try:
         TimeSlots,
     )
     from .core.data_fetcher import DataFetcher
+    from .core.log_redaction import RedactingFormatter
     from .drivers.factory import get_driver
     from .layouts import DashboardLayout
     from .providers.hackernews import get_hackernews
@@ -38,6 +39,7 @@ except ImportError:
         TimeSlots,
     )
     from src.core.data_fetcher import DataFetcher
+    from src.core.log_redaction import RedactingFormatter
     from src.drivers.factory import get_driver
     from src.layouts import DashboardLayout
     from src.providers.hackernews import get_hackernews
@@ -46,11 +48,12 @@ except ImportError:
 
 # Configure logging
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
-logging.basicConfig(
-    level=LOG_LEVEL,
-    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-    handlers=[logging.StreamHandler(sys.stdout)],
+# The formatter masks API keys that travel in request URLs (see log_redaction)
+_log_handler = logging.StreamHandler(sys.stdout)
+_log_handler.setFormatter(
+    RedactingFormatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 )
+logging.basicConfig(level=LOG_LEVEL, handlers=[_log_handler])
 logger = logging.getLogger(__name__)
 
 # Global variable for signal handling

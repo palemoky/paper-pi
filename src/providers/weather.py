@@ -13,7 +13,7 @@ from src.exceptions import ProviderError
 
 logger = logging.getLogger(__name__)
 
-OPENWEATHER_URL = "http://api.openweathermap.org/data/2.5/weather"
+OPENWEATHER_URL = "https://api.openweathermap.org/data/2.5/weather"
 
 
 @cached(ttl=600)  # Cache for 10 minutes
