@@ -78,32 +78,19 @@ render_plist() {
 
 GITHUB_RAW="https://raw.githubusercontent.com/palemoky/paper-pi/main"
 SYNC_SCRIPT="sync_ai_tokens_to_pi.py"
+DAEMON_SCRIPT="sync_ai_tokens_daemon.sh"
 PLIST_TEMPLATE="com.paper-pi.sync-tokens.plist"
 
-fetch_sync_script() {
-  local dest_dir="$1"
-  local dest="$dest_dir/$SYNC_SCRIPT"
-  if [[ -f "$dest" ]]; then
-    echo "  $SYNC_SCRIPT already exists, skipping download."
-    return
-  fi
-  echo "  Downloading $SYNC_SCRIPT..."
+# Always re-download: the daemon script, the sync script and the plist template
+# depend on each other, so an update must replace all three together.
+fetch_file() {
+  local dest_dir="$1" name="$2"
+  local dest="$dest_dir/$name"
+  echo "  Downloading $name..."
   mkdir -p "$dest_dir"
-  curl -fsSL "$GITHUB_RAW/scripts/$SYNC_SCRIPT" -o "$dest"
-  chmod +x "$dest"
-  echo "  Saved to $dest"
-}
-
-fetch_plist_template() {
-  local dest_dir="$1"
-  local dest="$dest_dir/$PLIST_TEMPLATE"
-  if [[ -f "$dest" ]]; then
-    echo "  $PLIST_TEMPLATE already exists, skipping download."
-    return
-  fi
-  echo "  Downloading $PLIST_TEMPLATE..."
-  mkdir -p "$dest_dir"
-  curl -fsSL "$GITHUB_RAW/scripts/$PLIST_TEMPLATE" -o "$dest"
+  curl -fsSL "$GITHUB_RAW/scripts/$name" -o "$dest.download"
+  mv -f "$dest.download" "$dest"
+  [[ "$name" == *.plist ]] || chmod +x "$dest"
   echo "  Saved to $dest"
 }
 
@@ -116,8 +103,9 @@ install() {
 
   # Download sync script when not running from a local clone
   if [[ ! -f "$LOCAL_TEMPLATE" ]]; then
-    fetch_sync_script "$REPO_DIR"
-    fetch_plist_template "$REPO_DIR"
+    fetch_file "$REPO_DIR" "$SYNC_SCRIPT"
+    fetch_file "$REPO_DIR" "$DAEMON_SCRIPT"
+    fetch_file "$REPO_DIR" "$PLIST_TEMPLATE"
     echo ""
   fi
 
@@ -131,7 +119,7 @@ install() {
   launchctl load "$DEST"
   echo "Installed and loaded $LABEL"
   echo "  Plist:  $DEST"
-  echo "  Script: $REPO_DIR/sync_ai_tokens_to_pi.py"
+  echo "  Script: $REPO_DIR/$DAEMON_SCRIPT"
   echo ""
   echo "View logs:  tail -f /tmp/sync_ai_tokens.log"
 }

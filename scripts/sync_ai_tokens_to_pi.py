@@ -23,6 +23,14 @@ Usage:
 
   # Daemon mode (keeps running, smart sleep):
   python3 scripts/sync_ai_tokens_to_pi.py --daemon
+
+  # Plan mode (no SSH here; prints the script that `ssh <pi> bash` should run):
+  python3 scripts/sync_ai_tokens_to_pi.py --emit-plan
+
+launchd runs sync_ai_tokens_daemon.sh, which loops over --emit-plan and does
+the SSH push itself. macOS Local Network privacy blocks LAN connections from a
+Homebrew python running under launchd (and from the ssh it spawns), and the
+grant is lost on every python upgrade; system binaries are not affected.
 """
 
 from __future__ import annotations
@@ -38,6 +46,7 @@ import time
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TextIO
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -54,15 +63,21 @@ CLAUDE_CREDENTIALS_FILE = Path.home() / ".claude" / ".credentials.json"
 CODEX_AUTH_FILE = Path.home() / ".codex" / "auth.json"
 KIMI_CONFIG_FILE = Path.home() / ".kimi" / "config.toml"
 
+# Contract with sync_ai_tokens_daemon.sh, which parses both
+NEXT_SYNC_HEADER = "# next-sync-in: "  # first line of the --emit-plan output
+SYNC_DONE_MARKER = "sync-done"  # last line printed on the Pi when all writes succeeded
+
 # ── Logging ──────────────────────────────────────────────────────────────────
 
 LOG_FORMAT = "[%(asctime)s] [%(levelname)s] %(message)s"
 LOG_DATEFMT = "%Y-%m-%d %H:%M:%S"
 
 
-def setup_logging(log_file: str) -> None:
-    """Configure dual logging to console + file."""
-    handlers: list[logging.Handler] = [logging.StreamHandler(sys.stdout)]
+def setup_logging(log_file: str, *, console: TextIO | None = sys.stdout) -> None:
+    """Configure logging to the console stream and/or the log file."""
+    handlers: list[logging.Handler] = []
+    if console is not None:
+        handlers.append(logging.StreamHandler(console))
     if log_file:
         handlers.append(logging.FileHandler(log_file, encoding="utf-8"))
     logging.basicConfig(
@@ -439,9 +454,15 @@ def _ssh_run(cfg: Config, remote_cmd: str, *, input_data: str | None = None) -> 
             input=input_data,
             timeout=15,
         )
+        if result.returncode != 0:
+            log.warning(
+                "SSH exited %d: %s",
+                result.returncode,
+                result.stderr.strip() or "(no stderr)",
+            )
         return result.returncode == 0, result.stdout.strip()
     except (subprocess.TimeoutExpired, FileNotFoundError) as e:
-        log.debug("SSH command failed: %s", e)
+        log.warning("SSH command failed: %s", e)
         return False, ""
 
 
@@ -453,45 +474,56 @@ def ensure_remote_dir(cfg: Config) -> bool:
     return ok
 
 
+# Runs on the Pi with $d set to the secrets dir. put NAME VALUE rewrites a file
+# only when its content differs, and reports each rewrite as `updated NAME`.
+_SYNC_SCRIPT_BODY = r"""
+mkdir -p "$d" || exit 1
+put() {
+  [ "$(cat "$d/$1" 2>/dev/null)" = "$2" ] && return 0
+  rm -f "$d/$1.tmp"
+  (umask 077 && printf '%s\n' "$2" > "$d/$1.tmp") \
+    && chmod 0400 "$d/$1.tmp" && mv -f "$d/$1.tmp" "$d/$1" && echo "updated $1"
+}
+rc=0
+"""
+
+
+def build_sync_script(cfg: Config, secrets: dict[str, str]) -> str:
+    """Build the bash script that writes the secrets on the Pi (fed to `ssh <pi> bash`).
+
+    Prints SYNC_DONE_MARKER as its last line when every write succeeded.
+    """
+    puts = [
+        f"put {shlex.quote(name)} {shlex.quote(value)} || rc=1"
+        for name, value in secrets.items()
+        if value
+    ]
+    return "\n".join(
+        [
+            f"d={shlex.quote(cfg.pi_secrets_dir)}{_SYNC_SCRIPT_BODY.rstrip()}",
+            *puts,
+            f'[ "$rc" = 0 ] && echo {SYNC_DONE_MARKER}',
+            'exit "$rc"',
+            "",
+        ]
+    )
+
+
 def sync_all_secrets(cfg: Config, secrets: dict[str, str]) -> list[str]:
-    """Sync multiple secrets to Pi in at most 2 SSH calls.
+    """Sync multiple secrets to Pi in one SSH call.
 
     Returns list of names that were updated.
     """
-    to_sync = {k: v for k, v in secrets.items() if v}
-    if not to_sync:
+    if not any(secrets.values()):
         return []
 
-    names = list(to_sync.keys())
-    dir_ = cfg.pi_secrets_dir
-    names_arg = " ".join(shlex.quote(n) for n in names)
-
-    # One SSH call: read all current remote values (one line per file)
-    ok, out = _ssh_run(
-        cfg,
-        f"for n in {names_arg}; do cat '{dir_}/'\"$n\" 2>/dev/null | tr -d '\\n'; echo; done",
-    )
-    remote_vals = out.splitlines() if ok else []
-    while len(remote_vals) < len(names):
-        remote_vals.append("")
-
-    changed = [(n, to_sync[n]) for i, n in enumerate(names) if remote_vals[i] != to_sync[n]]
-    if not changed:
-        return []
-
-    # One SSH call: write all changed files via stdin script
-    script = "\n".join(
-        f"printf '%s\\n' {shlex.quote(v)} > '{dir_}/{n}.tmp'"
-        f" && mv '{dir_}/{n}.tmp' '{dir_}/{n}'"
-        f" && chmod 0400 '{dir_}/{n}'"
-        for n, v in changed
-    )
-    ok, _ = _ssh_run(cfg, "bash", input_data=script + "\n")
-    if not ok:
+    ok, out = _ssh_run(cfg, "bash", input_data=build_sync_script(cfg, secrets))
+    lines = out.splitlines()
+    if not ok or SYNC_DONE_MARKER not in lines:
         log.error("Failed to sync secrets to Pi")
         return []
 
-    updated = [n for n, _ in changed]
+    updated = [line.removeprefix("updated ") for line in lines if line.startswith("updated ")]
     for n in updated:
         log.info("[sync] %s updated on %s", n, cfg.pi_target)
     return updated
@@ -500,8 +532,8 @@ def sync_all_secrets(cfg: Config, secrets: dict[str, str]) -> list[str]:
 # ── Main sync logic ──────────────────────────────────────────────────────────
 
 
-def do_sync(cfg: Config, state: SyncState) -> None:
-    """Perform one round of token extraction and sync."""
+def collect_secrets(cfg: Config, state: SyncState) -> dict[str, str]:
+    """Extract all tokens (refreshing Claude's if needed), keyed by remote file name."""
     token, expires = extract_claude_token(cfg)
     state.claude_expires_epoch = expires
     if token and expires > 0:
@@ -517,6 +549,28 @@ def do_sync(cfg: Config, state: SyncState) -> None:
     if not kimi_key:
         log.warning("No Kimi API key found in %s", KIMI_CONFIG_FILE)
 
+    return {
+        "claude_oauth_token": token,
+        "chatgpt_oauth_token": chatgpt_token,
+        "kimi_api_key": kimi_key,
+    }
+
+
+def emit_plan(cfg: Config) -> None:
+    """Print the next-sync delay and the remote sync script; makes no connection to the Pi."""
+    state = SyncState()
+    secrets = collect_secrets(cfg, state)
+    sys.stdout.write(f"{NEXT_SYNC_HEADER}{compute_sleep_seconds(cfg, state)}\n")
+    sys.stdout.write(build_sync_script(cfg, secrets))
+
+
+def do_sync(cfg: Config, state: SyncState) -> None:
+    """Perform one round of token extraction and sync."""
+    secrets = collect_secrets(cfg, state)
+    token = secrets["claude_oauth_token"]
+    chatgpt_token = secrets["chatgpt_oauth_token"]
+    kimi_key = secrets["kimi_api_key"]
+
     # Skip SSH entirely if nothing changed locally since last sync
     if (
         token == state.last_claude_token
@@ -526,14 +580,7 @@ def do_sync(cfg: Config, state: SyncState) -> None:
         log.info("All tokens unchanged locally, skipping sync")
         return
 
-    updated = sync_all_secrets(
-        cfg,
-        {
-            "claude_oauth_token": token,
-            "chatgpt_oauth_token": chatgpt_token,
-            "kimi_api_key": kimi_key,
-        },
-    )
+    updated = sync_all_secrets(cfg, secrets)
 
     if updated:
         if "claude_oauth_token" in updated:
@@ -570,10 +617,23 @@ def compute_sleep_seconds(cfg: Config, state: SyncState) -> int:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Sync AI tokens from macOS to Raspberry Pi")
-    parser.add_argument("--daemon", action="store_true", help="Run in daemon mode (loop)")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--daemon", action="store_true", help="Run in daemon mode (loop)")
+    mode.add_argument(
+        "--emit-plan",
+        action="store_true",
+        help="Print the sync script for `ssh <pi> bash` instead of connecting (used by launchd)",
+    )
     args = parser.parse_args()
 
     cfg = Config(daemon=args.daemon)
+
+    if args.emit_plan:
+        # stdout carries the plan (it contains the tokens), so logs must stay off it
+        setup_logging(cfg.log_file, console=None if cfg.log_file else sys.stderr)
+        emit_plan(cfg)
+        return
+
     setup_logging(cfg.log_file)
 
     log.info("===== sync_ai_tokens_to_pi starting =====")

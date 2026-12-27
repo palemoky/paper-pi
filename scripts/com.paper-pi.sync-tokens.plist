@@ -2,7 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
   "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  macOS LaunchAgent template for sync_ai_tokens_to_pi.py daemon.
+  macOS LaunchAgent template for the token sync daemon (sync_ai_tokens_daemon.sh,
+  which drives sync_ai_tokens_to_pi.py and does the SSH push itself).
   Do NOT install this file directly — use the install script:
 
     ./scripts/install_launchd.sh
@@ -17,9 +18,8 @@
 
   <key>ProgramArguments</key>
   <array>
-    <string>__PYTHON3__</string>
-    <string>__SCRIPT_DIR__/sync_ai_tokens_to_pi.py</string>
-    <string>--daemon</string>
+    <string>/bin/bash</string>
+    <string>__SCRIPT_DIR__/sync_ai_tokens_daemon.sh</string>
   </array>
 
   <key>EnvironmentVariables</key>
@@ -28,6 +28,8 @@
     <string>__PI_TARGET__</string>
     <key>PI_SECRETS_DIR</key>
     <string>__PI_SECRETS_DIR__</string>
+    <key>PYTHON3</key>
+    <string>__PYTHON3__</string>
     <key>PATH</key>
     <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
   </dict>
