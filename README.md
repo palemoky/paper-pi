@@ -252,6 +252,8 @@ bash <(curl -fsSL https://raw.githubusercontent.com/palemoky/paper-pi/main/scrip
 > - The app reads token files on every usage query (no restart needed after token refresh).
 > - If a usage request returns non-200 (token likely expired), that provider switches to `--` fallback and pauses further requests with the same token until a new token is synced.
 > - Secret files are mounted read-only in container and written only on Raspberry Pi host.
+> - The LaunchAgent runs `sync_ai_tokens_daemon.sh`: Python only reads and refreshes the tokens, and the system `/usr/bin/ssh` pushes them. macOS Local Network privacy blocks LAN connections from a Homebrew Python under launchd (`No route to host`), and the grant is lost on every Python upgrade.
+> - Re-run the install command to update an existing installation.
 
 ## 🖥️ Hardware Support
 
