@@ -1,6 +1,6 @@
 [project]
 name = "paper-pi"
-version = "0.2.0"
+dynamic = ["version"]  # Taken from the git tag, see [tool.hatch.version]
 description = "A personalized, asynchronous dashboard for Waveshare E-Ink displays"
 readme = "README.md"
 requires-python = ">=3.15"
@@ -53,8 +53,18 @@ dev = [
 ]
 
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling", "hatch-vcs"]
 build-backend = "hatchling.build"
+
+# The release tag (vX.Y.Z) is the only place the version is written down.
+# Between tags the version looks like 0.4.13.dev2+g1a2b3c4.
+[tool.hatch.version]
+source = "vcs"
+fallback-version = "0.0.0"  # Used where there is no git history, e.g. a source archive
+
+# Rebuild the project when the commit or tags change, so the installed version stays current
+[tool.uv]
+cache-keys = [{ file = "pyproject.toml" }, { git = { commit = true, tags = true } }]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src"]
@@ -158,7 +168,7 @@ filterwarnings = [
 [tool.commitizen]
 tag_format = "v$version"          # Git tag format (e.g., v0.1.0)
 version_scheme = "pep440"         # Use PEP 440 compliant version numbers
-version_provider = "pep621"       # Read version from [project] section (single source of truth)
+version_provider = "scm"          # Read version from git tags (single source of truth)
 update_changelog_on_bump = true   # Automatically update CHANGELOG.md on version bump
 major_version_zero = true         # Keep 0.x.x during development (breaking changes bump minor, not major)
 
