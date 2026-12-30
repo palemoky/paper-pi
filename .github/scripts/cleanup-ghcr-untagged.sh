@@ -1,75 +1,100 @@
 #!/bin/bash
-# Cleanup untagged GHCR images (SHA256 digests)
+# Delete GHCR image versions that no tag refers to any more.
+#
+# A tag pushed by buildx is an index. The platform image and its attestation
+# are separate versions without a tag of their own, and the index points to
+# them by digest. Those have to stay, or the tag can no longer be pulled.
+#
+# Set DRY_RUN=1 to list what would be deleted without deleting anything.
 
-set -e
+set -uo pipefail
 
 PACKAGE_NAME="${1:-paper-pi}"
 OWNER="${2:-palemoky}"
+REPOSITORY=$(echo "${OWNER}/${PACKAGE_NAME}" | tr '[:upper:]' '[:lower:]')
+DRY_RUN="${DRY_RUN:-0}"
 
-echo "🧹 Cleaning up untagged GHCR images (SHA256 digests)..."
-echo "Package: ${OWNER}/${PACKAGE_NAME}"
+MANIFEST_TYPES="application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json"
 
-# Determine the correct endpoint (Org or User)
-echo "🔍 Determining endpoint type..."
+summary() {
+  echo "$1"
+  if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+    {
+      echo "### 🧹 Untagged Images Cleanup"
+      echo "$1"
+    } >> "$GITHUB_STEP_SUMMARY"
+  fi
+}
+
+# Cleanup is housekeeping: when in doubt, delete nothing and let the release pass
+skip() {
+  echo "::warning::Skipping untagged GHCR cleanup: $1"
+  summary "⚠️ Skipped: $1"
+  exit 0
+}
+
+echo "🧹 Cleaning up unreferenced GHCR images for ${REPOSITORY}..."
+
 if gh api "/orgs/${OWNER}" >/dev/null 2>&1; then
-  echo "✅ Detected Organization account"
   BASE_ENDPOINT="/orgs/${OWNER}/packages/container/${PACKAGE_NAME}/versions"
 else
-  echo "✅ Detected User account"
   BASE_ENDPOINT="/users/${OWNER}/packages/container/${PACKAGE_NAME}/versions"
 fi
 
-# Get untagged images using the determined endpoint
-echo "🔍 Fetching untagged images from ${BASE_ENDPOINT}..."
-UNTAGGED_IDS=$(gh api \
+# One line per version: id, digest, comma-separated tags (empty when untagged)
+VERSIONS=$(gh api --paginate \
   -H "Accept: application/vnd.github+json" \
   -H "X-GitHub-Api-Version: 2022-11-28" \
   "${BASE_ENDPOINT}?per_page=100" \
-  --jq '.[] | select(.metadata.container.tags | length == 0) | .id' \
-  2>/dev/null || echo "")
+  --jq '.[] | [.id, .name, (.metadata.container.tags | join(","))] | @tsv') \
+  || skip "could not list package versions"
 
-if [ -n "$UNTAGGED_IDS" ]; then
-  COUNT=$(echo "$UNTAGGED_IDS" | wc -l | tr -d ' ')
-  echo "📦 Found $COUNT untagged images to delete"
+# Pull token for the registry; a public package also hands one out anonymously
+TOKEN_URL="https://ghcr.io/token?service=ghcr.io&scope=repository:${REPOSITORY}:pull"
+TOKEN=$(curl -fsS -u "${OWNER}:${GH_TOKEN:-}" "$TOKEN_URL" 2>/dev/null | jq -er .token) \
+  || TOKEN=$(curl -fsS "$TOKEN_URL" | jq -er .token) \
+  || skip "could not get a registry token"
 
-  DELETED=0
-  FAILED=0
+# Digests that a tagged index points to
+REFERENCED=""
+while IFS=$'\t' read -r _ digest tags; do
+  [ -n "$tags" ] || continue
+  children=$(curl -fsS \
+    -H "Authorization: Bearer ${TOKEN}" \
+    -H "Accept: ${MANIFEST_TYPES}" \
+    "https://ghcr.io/v2/${REPOSITORY}/manifests/${digest}" | jq -er '[.manifests[]?.digest] | join("\n")') \
+    || skip "could not read the manifest of ${tags} (${digest})"
+  REFERENCED+="${children}"$'\n'
+done <<< "$VERSIONS"
 
-  echo "$UNTAGGED_IDS" | while read version_id; do
-    # Skip if version_id is empty or looks like JSON
-    if [ -z "$version_id" ] || [[ "$version_id" == *"{"* ]]; then
-      continue
-    fi
+DELETED=0
+FAILED=0
+KEPT=0
+while IFS=$'\t' read -r version_id digest tags; do
+  [ -n "$version_id" ] && [ -z "$tags" ] || continue
 
-    # Delete using the determined endpoint
-    if gh api \
-      --method DELETE \
-      -H "Accept: application/vnd.github+json" \
-      -H "X-GitHub-Api-Version: 2022-11-28" \
-      "${BASE_ENDPOINT}/${version_id}" \
-      >/dev/null 2>&1; then
-      echo "✓ Deleted untagged SHA256: $version_id"
-      DELETED=$((DELETED + 1))
-    else
-      echo "✗ Failed to delete untagged SHA256: $version_id"
-      FAILED=$((FAILED + 1))
-    fi
-  done
-
-  echo ""
-  echo "📊 Summary: Deleted $DELETED untagged images, $FAILED failed"
-
-  # Write to GitHub step summary
-  if [ -n "$GITHUB_STEP_SUMMARY" ]; then
-    echo "### 🧹 Untagged Images Cleanup" >> "$GITHUB_STEP_SUMMARY"
-    echo "- **Deleted**: $DELETED untagged SHA256 images" >> "$GITHUB_STEP_SUMMARY"
-    echo "- **Failed**: $FAILED" >> "$GITHUB_STEP_SUMMARY"
+  if grep -qxF "$digest" <<< "$REFERENCED"; then
+    KEPT=$((KEPT + 1))
+    continue
   fi
-else
-  echo "✨ No untagged images to delete"
 
-  if [ -n "$GITHUB_STEP_SUMMARY" ]; then
-    echo "### 🧹 Untagged Images Cleanup" >> "$GITHUB_STEP_SUMMARY"
-    echo "✨ No untagged images found" >> "$GITHUB_STEP_SUMMARY"
+  if [ "$DRY_RUN" = "1" ]; then
+    echo "• Would delete ${digest} (version ${version_id})"
+    DELETED=$((DELETED + 1))
+  elif gh api --method DELETE \
+    -H "Accept: application/vnd.github+json" \
+    -H "X-GitHub-Api-Version: 2022-11-28" \
+    "${BASE_ENDPOINT}/${version_id}" >/dev/null 2>&1; then
+    echo "✓ Deleted ${digest} (version ${version_id})"
+    DELETED=$((DELETED + 1))
+  else
+    echo "✗ Failed to delete ${digest} (version ${version_id})"
+    FAILED=$((FAILED + 1))
   fi
-fi
+done <<< "$VERSIONS"
+
+DELETED_LABEL="Deleted"
+[ "$DRY_RUN" = "1" ] && DELETED_LABEL="Would delete (dry run)"
+summary "- **${DELETED_LABEL}**: ${DELETED}
+- **Kept (part of a tagged image)**: ${KEPT}
+- **Failed**: ${FAILED}"

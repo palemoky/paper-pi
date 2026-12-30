@@ -31,7 +31,8 @@ jobs:
 
   build-and-push:
     needs: check-test-status
-    runs-on: ubuntu-latest
+    # The image is linux/arm64 only: a native runner builds it without QEMU
+    runs-on: ubuntu-24.04-arm
     permissions:
       contents: read
       packages: write
@@ -41,9 +42,6 @@ jobs:
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v4
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
@@ -88,6 +86,10 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           provenance: mode=max
           sbom: true
+          # A registry cache, because the Actions cache is not shared between tags.
+          # mode=max also keeps the builder stage (apt, compiled dependencies).
+          cache-from: type=registry,ref=${{ env.GHCR_IMAGE }}:buildcache
+          cache-to: type=registry,ref=${{ env.GHCR_IMAGE }}:buildcache,mode=max
           annotations: |
             index:org.opencontainers.image.description=${{ github.event.repository.description }}
             index:org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
