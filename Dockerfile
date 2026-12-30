@@ -7,9 +7,7 @@ FROM python:3.15-slim-bookworm AS builder
 
 WORKDIR /app
 
-RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
-    --mount=type=cache,target=/var/lib/apt,sharing=locked \
-    apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     swig \
     curl \
@@ -37,9 +35,7 @@ WORKDIR /app
 
 # 1. 安装运行时依赖 & lgpio 运行时库
 # 注意：Runtime 只需要 liblgpio1，不需要 -dev 和 swig/gcc
-RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
-    --mount=type=cache,target=/var/lib/apt,sharing=locked \
-    apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get update && apt-get install -y --no-install-recommends \
     libjpeg62-turbo \
     libopenjp2-7 \
     libtiff6 \
