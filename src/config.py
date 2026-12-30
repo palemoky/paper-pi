@@ -235,6 +235,7 @@ class APIConfig(BaseModel):
         default="https://api.kimi.com/coding/v1",
         description="Kimi Code API base URL",
     )
+    weread_api_key: str = Field(default="", description="WeRead (微信读书) API key")
 
     @classmethod
     def from_env(cls) -> "APIConfig":
@@ -255,6 +256,7 @@ class APIConfig(BaseModel):
                 "KIMI_BASE_URL",
                 os.getenv("KIMI_CODE_BASE_URL", "https://api.kimi.com/coding/v1"),
             ),
+            weread_api_key=os.getenv("WEREAD_API_KEY", ""),
         )
 
 

@@ -24,6 +24,15 @@ class GitHubCommits(TypedDict):
     year: int  # Commits this year
 
 
+class ReadingTime(TypedDict):
+    """WeRead reading time, in seconds."""
+
+    day: int  # Today
+    week: int  # This week
+    month: int  # This month
+    year: int  # This year
+
+
 class BTCData(TypedDict):
     """Bitcoin price information from CoinGecko API."""
 
@@ -94,6 +103,7 @@ class DashboardData(TypedDict, total=False):
     vps_usage: int  # VPS data usage percentage (0-100)
     btc_price: BTCData
     week_progress: int  # Week progress percentage (0-100)
+    reading_time: ReadingTime | None  # None when WeRead is not configured
     todo_goals: list[str]
     todo_must: list[str]
     todo_optional: list[str]

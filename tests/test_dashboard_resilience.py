@@ -35,6 +35,7 @@ def _patch_providers(**overrides):
         "get_claude_usage": {"provider_name": "Claude", "percent": 42},
         "get_chatgpt_usage": None,
         "get_kimi_usage": None,
+        "get_reading_time": {"day": 600, "week": 3600, "month": 7200, "year": 36000},
     }
     defaults.update(overrides)
 

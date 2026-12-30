@@ -78,6 +78,7 @@ docker-compose up -d
 - **HackerNews** - Auto-rotating top stories with pagination and configurable display time ([HN Top Links](https://hntoplinks.com/) & [HN Best](https://news.ycombinator.com/best))
 - **Real-time Weather** - OpenWeatherMap integration with icon support
 - **GitHub Contributions** - Daily/Weekly/Monthly/Yearly stats with grid layout
+- **WeRead Reading Time** - Daily/Weekly/Monthly/Yearly reading time from 微信读书 (shown when `WEREAD_API_KEY` is set)
 - **Bitcoin Price** - Live BTC price with 24h change percentage
 - **VPS Data Usage** - Monitor your server's data consumption
 - **Weekly Progress** - Visual progress ring for the current week
