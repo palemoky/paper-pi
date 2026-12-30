@@ -29,6 +29,7 @@
 
 
 import logging
+import time
 
 from . import epdconfig
 
@@ -40,6 +41,9 @@ GRAY1 = 0xFF  # white
 GRAY2 = 0xC0
 GRAY3 = 0x80  # gray
 GRAY4 = 0x00  # Blackest
+
+# The longest wait is a full refresh, which takes a few seconds
+BUSY_TIMEOUT_S = 30
 
 logger = logging.getLogger(__name__)
 
@@ -86,11 +90,17 @@ class EPD:
 
     def ReadBusy(self):
         logger.debug("e-Paper busy")
+        deadline = time.monotonic() + BUSY_TIMEOUT_S
         self.send_command(0x71)
-        busy = epdconfig.digital_read(self.busy_pin)
-        while busy == 0:
+        while epdconfig.digital_read(self.busy_pin) == 0:  # 0 = busy
+            # A panel that is unplugged or hung never releases BUSY
+            if time.monotonic() > deadline:
+                raise TimeoutError(
+                    f"e-Paper still busy after {BUSY_TIMEOUT_S}s, check the panel's cable and power"
+                )
+            # Polling flat out kept a CPU core at 100% for the whole refresh
+            epdconfig.delay_ms(10)
             self.send_command(0x71)
-            busy = epdconfig.digital_read(self.busy_pin)
         epdconfig.delay_ms(20)
         logger.debug("e-Paper busy release")
 
