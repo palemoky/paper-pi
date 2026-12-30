@@ -98,7 +98,7 @@ class FooterComponent:
         ]
         if isinstance(reading_time, dict):
             reading_item = {
-                "label": "Reading",
+                "label": "WeRead",
                 "value": self._build_cross_value(
                     *(
                         self._format_duration(reading_time.get(key))
