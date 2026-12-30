@@ -255,3 +255,52 @@ def test_cross_font_shrinks_to_fit_quadrant():
     assert fitted.size < renderer.font_cross.size
     assert draw.textlength("Fable", font=fitted) <= 44
     assert footer._fit_cross_font(draw, "Preview", 30).size >= footer._CROSS_MIN_FONT_SIZE
+
+
+def test_footer_adds_reading_column_only_when_configured():
+    """WeRead reading time gets its own cross column; without it the footer keeps four."""
+    from unittest.mock import MagicMock
+
+    from PIL import ImageDraw
+
+    from src.layouts.components.footer import FooterComponent
+    from src.renderer.dashboard import DashboardRenderer
+
+    renderer = DashboardRenderer()
+    footer = FooterComponent(renderer)
+    drawn: list[str] = []
+    renderer.draw_centered_text = MagicMock(  # type: ignore[method-assign]
+        side_effect=lambda draw, x, y, text, **kwargs: drawn.append(text)
+    )
+    draw = ImageDraw.Draw(Image.new("1", (800, 480), 255))
+    common = {
+        "week_prog": 50,
+        "commits": {"day": 1, "week": 2, "month": 3, "year": 4},
+        "btc_data": {"usd": 1, "usd_24h_change": 0.0},
+        "vps_data": 10,
+    }
+
+    footer.draw(draw, 800, **common)
+    assert "Reading" not in drawn
+
+    drawn.clear()
+    footer.draw(
+        draw,
+        800,
+        **common,
+        reading_time={"day": 533, "week": 6334, "month": 47280, "year": 562000},
+    )
+    assert {"Reading", "8m", "1.7h", "13h", "156h"} <= set(drawn)
+
+
+def test_footer_duration_format_truncates():
+    """Durations never round up into the next unit."""
+    from src.layouts.components.footer import FooterComponent
+
+    fmt = FooterComponent._format_duration
+    assert fmt(0) == "0m"
+    assert fmt(3599) == "59m"
+    assert fmt(3600) == "1.0h"
+    assert fmt(35999) == "9.9h"
+    assert fmt(36000) == "10h"
+    assert fmt(None) == "--"

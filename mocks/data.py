@@ -23,6 +23,12 @@ def get_mock_dashboard_data() -> dict:
             "usd_24h_change": 2.5,
         },
         "week_progress": 65,
+        "reading_time": {
+            "day": 2520,
+            "week": 6334,
+            "month": 47280,
+            "year": 562000,
+        },
         "llm_usage": {
             "hourly_usage": 42,
             "weekly_usage": 66,

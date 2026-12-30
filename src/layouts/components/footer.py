@@ -46,6 +46,7 @@ class FooterComponent:
         btc_data: dict[str, Any],
         week_prog: int,
         llm_usage: dict[str, int | str] | None = None,
+        reading_time: dict[str, int] | None = None,
     ) -> None:
         """Draw the footer section: supports dynamic slot distribution.
 
@@ -57,6 +58,7 @@ class FooterComponent:
             btc_data: Bitcoin price data
             week_prog: Week progress percentage
             llm_usage: LLM usage values with keys hourly_usage/weekly_usage and reset strings
+            reading_time: WeRead seconds with keys day/week/month/year; None hides the column
         """
         r = self.renderer
 
@@ -94,6 +96,18 @@ class FooterComponent:
             {"label": btc_label, "value": btc_val, "type": "text"},
             {"label": "VPS Data", "value": vps_data, "type": "ring"},
         ]
+        if isinstance(reading_time, dict):
+            reading_item = {
+                "label": "Reading",
+                "value": self._build_cross_value(
+                    *(
+                        self._format_duration(reading_time.get(key))
+                        for key in ("day", "week", "month", "year")
+                    )
+                ),
+                "type": "cross",
+            }
+            footer_items.insert(2, reading_item)  # same day/week/month/year grid as Commits
 
         # Calculate dynamic layout using LayoutHelper
         col_layout = self.layout.create_column_layout(
@@ -245,6 +259,24 @@ class FooterComponent:
             normalized[position_name] = str(matched_value)
 
         return normalized
+
+    @staticmethod
+    def _format_duration(seconds: Any) -> str:
+        """Format seconds to fit a cross quadrant: "45m", "1.7h", "156h".
+
+        Values are truncated, never rounded up, so 59m59s stays "59m".
+        """
+        try:
+            total = max(0, int(seconds))
+        except TypeError, ValueError:
+            return "--"
+
+        if total < 3600:
+            return f"{total // 60}m"
+        tenths_of_hour = total // 360
+        if tenths_of_hour < 100:
+            return f"{tenths_of_hour / 10:.1f}h"
+        return f"{total // 3600}h"
 
     def _safe_usage_percent(self, value: Any) -> int | None:
         """Parse usage percent and return None for unavailable values."""

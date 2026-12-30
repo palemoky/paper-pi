@@ -21,6 +21,7 @@ from .vps import get_vps_info
 
 # Import individual providers
 from .weather import get_weather
+from .weread import get_reading_time
 
 logger = logging.getLogger(__name__)
 
@@ -362,6 +363,7 @@ class Dashboard:
             "claude_usage": None,
             "chatgpt_usage": None,
             "kimi_usage": None,
+            "reading_time": None,
             "todo_goals": [],
             "todo_must": [],
             "todo_optional": [],
@@ -386,6 +388,7 @@ class Dashboard:
                 "claude_usage": asyncio.create_task(get_claude_usage(client)),
                 "chatgpt_usage": asyncio.create_task(get_chatgpt_usage(client)),
                 "kimi_usage": asyncio.create_task(get_kimi_usage(client)),
+                "reading_time": asyncio.create_task(get_reading_time(client)),
             }
             await asyncio.gather(*spawned.values(), return_exceptions=True)
             return spawned
@@ -405,6 +408,9 @@ class Dashboard:
         )
         data["vps_usage"] = self._get_with_cache_fallback(tasks["vps"], "vps_usage", 0, cache)
         data["btc_price"] = self._get_with_cache_fallback(tasks["btc"], "btc_price", {}, cache)
+        data["reading_time"] = self._get_with_cache_fallback(
+            tasks["reading_time"], "reading_time", None, cache
+        )
         for key in ("claude_usage", "chatgpt_usage", "kimi_usage"):
             usage = self._get_with_cache_fallback(tasks[key], key, None, cache)
             data[key] = self._with_last_good_usage(usage, cache)

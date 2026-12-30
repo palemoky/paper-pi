@@ -66,6 +66,7 @@ class DashboardLayout:
         btc_data = data.get("btc_price", {})
         week_prog = data.get("week_progress", 0)
         llm_usage = data.get("llm_usage")
+        reading_time = data.get("reading_time")
 
         # Check rotation state
         show_hackernews = data.get("show_hackernews", False)
@@ -89,7 +90,9 @@ class DashboardLayout:
                 draw, self._current_goals, self._current_must, self._current_optional
             )
 
-        self.footer.draw(draw, width, commits, vps_data, btc_data, week_prog, llm_usage)
+        self.footer.draw(
+            draw, width, commits, vps_data, btc_data, week_prog, llm_usage, reading_time
+        )
 
         return image
 
