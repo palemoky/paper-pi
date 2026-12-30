@@ -26,6 +26,9 @@ COPY pyproject.toml uv.lock ./
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-install-project --no-dev --extra hardware
 
+# Wheels ship their native libraries with debug symbols (uvloop alone: 16MB -> 2MB)
+RUN find /app/.venv -type f -name "*.so*" -exec strip --strip-unneeded {} +
+
 # ==========================================
 # Stage 2: Runtime
 # ==========================================
@@ -33,12 +36,10 @@ FROM python:3.15-slim-bookworm
 
 WORKDIR /app
 
-# 1. 安装运行时依赖 & lgpio 运行时库
+# 1. 安装 lgpio 运行时库
 # 注意：Runtime 只需要 liblgpio1，不需要 -dev 和 swig/gcc
+# Pillow 的 wheel 自带 libjpeg/libtiff/libopenjp2，不需要再装系统库
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    libjpeg62-turbo \
-    libopenjp2-7 \
-    libtiff6 \
     curl \
     gnupg \
     ca-certificates \
