@@ -64,7 +64,6 @@ class RaspberryPi:
 
         # BUSY 引脚延迟初始化，避免在 __init__ 时就失败
         self.GPIO_BUSY_PIN = None
-        self._busy_pin_initialized = False
 
     def digital_write(self, pin, value):
         if pin == self.RST_PIN:
@@ -90,29 +89,17 @@ class RaspberryPi:
 
     def digital_read(self, pin):
         if pin == self.BUSY_PIN:
-            # 延迟初始化 BUSY 引脚
-            if not self._busy_pin_initialized:
-                try:
-                    import gpiozero
+            # 延迟初始化 BUSY 引脚。初始化或读取失败时直接抛出异常：
+            # 读不到 BUSY 就无法知道面板何时就绪，不能假装它已就绪
+            # （对 epd7in5_V2 来说 0 表示忙，返回 0 只会让调用方一直等下去）
+            if self.GPIO_BUSY_PIN is None:
+                import gpiozero
 
-                    # 使用 Button 来读取输入引脚，pull_up=False 表示不使用内部上拉
-                    self.GPIO_BUSY_PIN = gpiozero.Button(self.BUSY_PIN, pull_up=False)
-                    self._busy_pin_initialized = True
-                except Exception as e:
-                    logger.warning(f"Failed to initialize BUSY pin GPIO: {e}")
-                    logger.warning("Using simulated BUSY pin (always ready)")
-                    self._busy_pin_initialized = True  # 标记为已尝试，避免重复
-                    return 0  # 返回 0 表示不忙（ready）
+                # 使用 Button 来读取输入引脚，pull_up=False 表示不使用内部上拉
+                self.GPIO_BUSY_PIN = gpiozero.Button(self.BUSY_PIN, pull_up=False)
 
-            # 读取 BUSY 引脚状态
-            if self.GPIO_BUSY_PIN:
-                try:
-                    # Button.is_pressed 返回 True/False，转换为 1/0
-                    return 1 if self.GPIO_BUSY_PIN.is_pressed else 0
-                except Exception:
-                    return 0  # 失败时返回 ready 状态
-            else:
-                return 0  # GPIO 未初始化，返回 ready 状态
+            # Button.is_pressed 返回 True/False，转换为 1/0
+            return 1 if self.GPIO_BUSY_PIN.is_pressed else 0
 
         elif pin == self.RST_PIN:
             return self.RST_PIN.value
@@ -191,7 +178,7 @@ class RaspberryPi:
             # self.GPIO_CS_PIN.close()
             self.GPIO_PWR_PIN.close()
             # 清理 BUSY 引脚（如果已初始化）
-            if self.GPIO_BUSY_PIN and self._busy_pin_initialized:
+            if self.GPIO_BUSY_PIN:
                 try:
                     self.GPIO_BUSY_PIN.close()
                 except Exception:

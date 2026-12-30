@@ -5,6 +5,24 @@ from PIL import Image
 
 logger = logging.getLogger(__name__)
 
+# Panels whose 4-gray frame is two 1-bit planes written with commands 0x10 and 0x13
+_FAST_GRAY_MODELS = frozenset({"epd7in5_V2"})
+
+
+def _gray_level(pixel: int) -> int:
+    """The 2-bit level the vendor's getbuffer_4Gray gives a pixel (0 = black, 3 = white)."""
+    if pixel == 0xC0:
+        pixel = 0x80
+    elif pixel == 0x80:
+        pixel = 0x40
+    return pixel >> 6
+
+
+# One lookup table per plane, 255 where the plane's bit is set:
+# plane 1 for black and light gray, plane 2 for black and dark gray.
+_PLANE_1_LUT = [255 if _gray_level(p) in (0b00, 0b10) else 0 for p in range(256)]
+_PLANE_2_LUT = [255 if _gray_level(p) in (0b00, 0b01) else 0 for p in range(256)]
+
 
 class WaveshareEPDDriver:
     def __init__(self, model_name: str, use_grayscale: bool = False):
@@ -23,6 +41,7 @@ class WaveshareEPDDriver:
             self.width = self.epd.width
             self.height = self.epd.height
             self.use_grayscale = use_grayscale
+            self._fast_gray = model_name in _FAST_GRAY_MODELS
 
             # Check if grayscale is supported
             if use_grayscale:
@@ -72,7 +91,14 @@ class WaveshareEPDDriver:
         self.epd.Clear()
 
     def sleep(self) -> None:
-        self.epd.sleep()
+        try:
+            self.epd.sleep()
+        except Exception:
+            # The panel did not answer, so it never got the power-off command.
+            # Cut its supply anyway: a panel left powered degrades over time.
+            logger.error("Display did not go to sleep, cutting its power")
+            self.epd_module.epdconfig.module_exit()
+            raise
 
     def getbuffer(self, image: Image.Image):
         """Convert PIL Image to buffer format for the display.
@@ -116,11 +142,34 @@ class WaveshareEPDDriver:
 
         # Display on actual hardware
         if self.use_grayscale and hasattr(self.epd, "display_4Gray"):
-            buffer = self.epd.getbuffer_4Gray(image)
-            self.epd.display_4Gray(buffer)
+            if self._fast_gray and image.size == (self.width, self.height):
+                self._display_4gray_fast(image)
+            else:
+                buffer = self.epd.getbuffer_4Gray(image)
+                self.epd.display_4Gray(buffer)
         else:
             buffer = self.epd.getbuffer(image)
             self.epd.display(buffer)
+
+    def _display_4gray_fast(self, image: Image.Image) -> None:
+        """Send a 4-gray frame the way the vendor routines do, without their Python loops.
+
+        getbuffer_4Gray walks all 384,000 pixels in Python and display_4Gray then
+        sends the frame one byte per SPI call (96,000 calls, each with a GPIO
+        write), which takes seconds on a Pi. Here Pillow builds both bit planes
+        and each goes out in one bulk write. The bytes on the wire are the same.
+        """
+        gray = image.convert("L")
+        epd = self.epd
+
+        epd.send_command(0x10)
+        epd.send_data2(gray.point(_PLANE_1_LUT, "1").tobytes())
+        epd.send_command(0x13)
+        epd.send_data2(gray.point(_PLANE_2_LUT, "1").tobytes())
+
+        epd.send_command(0x12)  # Refresh
+        self.epd_module.epdconfig.delay_ms(100)
+        epd.ReadBusy()
 
     def display_partial_buffer(
         self, buffer, x_start: int, y_start: int, x_end: int, y_end: int
