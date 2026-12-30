@@ -281,7 +281,7 @@ def test_footer_adds_reading_column_only_when_configured():
     }
 
     footer.draw(draw, 800, **common)
-    assert "Reading" not in drawn
+    assert "WeRead" not in drawn
 
     drawn.clear()
     footer.draw(
@@ -290,7 +290,7 @@ def test_footer_adds_reading_column_only_when_configured():
         **common,
         reading_time={"day": 533, "week": 6334, "month": 47280, "year": 562000},
     )
-    assert {"Reading", "8m", "1.7h", "13h", "156h"} <= set(drawn)
+    assert {"WeRead", "8m", "1.7h", "13h", "156h"} <= set(drawn)
 
 
 def test_footer_duration_format_truncates():
