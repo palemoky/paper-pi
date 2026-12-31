@@ -5,13 +5,11 @@ These can serve as templates for creating new display modes.
 """
 
 import httpx
-import pendulum
 from PIL import Image, ImageDraw
 
-from src.config import Config, _seconds_until_midnight
+from src.config import Config
 from src.core.display_controller import DisplayController
 from src.core.display_mode import DisplayMode, register_mode
-from src.layouts.holiday import HolidayManager
 from src.layouts.poetry import PoetryLayout
 from src.layouts.quote import QuoteLayout
 from src.providers.poetry import get_poetry
@@ -31,7 +29,8 @@ class HolidayMode(DisplayMode):
 
     @property
     def refresh_interval(self) -> int:
-        # Until midnight, or until the current HOLIDAY_TIME_SLOTS slot ends
+        # Until midnight, the end of the current HOLIDAY_TIME_SLOTS slot, or
+        # the next turn of the day's holiday rotation
         return DisplayController().get_refresh_interval("holiday")
 
     def should_activate(self, **kwargs) -> bool:
@@ -40,9 +39,8 @@ class HolidayMode(DisplayMode):
 
     async def fetch_data(self, **kwargs) -> dict:
         """Fetch holiday data."""
-        holiday_manager = HolidayManager()
-        holiday = holiday_manager.get_holiday()
-        return {"holiday": holiday}
+        # The greeting whose turn it is when today has several holidays
+        return {"holiday": DisplayController().get_current_holiday()}
 
     def render(self, width: int, height: int, data: dict) -> Image.Image:
         """Render holiday greeting."""
@@ -64,7 +62,8 @@ class HolidayMode(DisplayMode):
 class YearEndMode(DisplayMode):
     """Year-end summary display mode.
 
-    Activates on December 31st to show GitHub contribution summary.
+    Activates on December 31st to show GitHub contribution summary,
+    within HOLIDAY_TIME_SLOTS like the holiday greeting.
     """
 
     @property
@@ -73,13 +72,13 @@ class YearEndMode(DisplayMode):
 
     @property
     def refresh_interval(self) -> int:
-        # Dynamically calculate seconds until midnight to ensure accurate countdown
-        return _seconds_until_midnight(Config.hardware.timezone)
+        # Until midnight, the end of the current HOLIDAY_TIME_SLOTS slot, or
+        # the next turn of the day's holiday rotation
+        return DisplayController().get_refresh_interval("year_end")
 
     def should_activate(self, **kwargs) -> bool:
-        """Activate on December 31st."""
-        now = kwargs.get("now") or pendulum.now(Config.hardware.timezone)
-        return now.month == 12 and now.day == 31
+        """Activate on December 31st, within HOLIDAY_TIME_SLOTS."""
+        return DisplayController().get_current_mode(kwargs.get("now")) == "year_end"
 
     async def fetch_data(self, **kwargs) -> dict:
         """Fetch year-end summary data."""

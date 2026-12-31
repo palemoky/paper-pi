@@ -88,6 +88,24 @@ def test_holiday_skips_leap_month():
     assert HolidayManager().get_holiday(pendulum.datetime(2028, 6, 27, tz=tz)) is None
 
 
+def test_multiple_holidays_on_one_day(monkeypatch):
+    # 2025-10-06 是中秋节，生日和纪念日也设在这一天
+    monkeypatch.setattr(Config.personal, "birthday", "10-06")
+    monkeypatch.setattr(Config.personal, "anniversary", "10-06")
+    monkeypatch.setattr(Config.personal, "user_name", "TestUser")
+    now = pendulum.datetime(2025, 10, 6, tz="Asia/Shanghai")
+
+    holidays = HolidayManager().get_holidays(now)
+
+    assert [h["name"] for h in holidays] == ["Birthday", "Anniversary", "Mid-Autumn"]
+    # get_holiday 仍然返回第一个
+    assert HolidayManager().get_holiday(now)["name"] == "Birthday"
+
+
+def test_get_holidays_empty_on_regular_day():
+    assert HolidayManager().get_holidays(pendulum.datetime(2025, 6, 1, tz="Asia/Shanghai")) == []
+
+
 def test_holiday_icons_have_image_files():
     # 每个 PNG 图标都必须存在，否则会静默退化成星形
     from src.config import BASE_DIR

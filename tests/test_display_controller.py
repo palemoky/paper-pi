@@ -11,7 +11,7 @@ class TestDisplayController:
     def test_get_current_mode_default(self, mocker):
         """Test default mode when no special conditions."""
         # Mock HolidayManager to not return any holiday
-        mocker.patch("src.core.display_controller.HolidayManager.get_holiday", return_value=None)
+        mocker.patch("src.core.display_controller.HolidayManager.get_holidays", return_value=[])
         controller = DisplayController()
 
         # Regular day
@@ -19,11 +19,12 @@ class TestDisplayController:
         mode = controller.get_current_mode(now)
         assert mode == "dashboard"
 
-    def test_get_current_mode_year_end(self, mocker):
+    def test_get_current_mode_year_end(self, mocker, monkeypatch):
         """Test year-end mode on December 31st."""
         # Mock HolidayManager to not return any holiday
-        mocker.patch("src.core.display_controller.HolidayManager.get_holiday", return_value=None)
+        mocker.patch("src.core.display_controller.HolidayManager.get_holidays", return_value=[])
         controller = DisplayController()
+        monkeypatch.setattr(controller.config.display, "holiday_time_slots", "")
 
         # December 31st
         now = pendulum.parse("2024-12-31 12:00:00")
@@ -72,7 +73,10 @@ class TestHolidayTimeSlots:
     HOLIDAY = {"name": "Christmas", "title": "Merry Christmas!", "message": "", "icon": "tree"}
 
     def _controller(self, mocker, monkeypatch, slots, holiday=HOLIDAY):
-        mocker.patch("src.core.display_controller.HolidayManager.get_holiday", return_value=holiday)
+        mocker.patch(
+            "src.core.display_controller.HolidayManager.get_holidays",
+            return_value=[holiday] if holiday else [],
+        )
         controller = DisplayController()
         monkeypatch.setattr(controller.config.display, "holiday_time_slots", slots)
         monkeypatch.setattr(controller.config.display, "mode", "dashboard")
@@ -103,12 +107,38 @@ class TestHolidayTimeSlots:
         assert mode_at(18) == "holiday"
         assert mode_at(23) == "holiday"
 
-    def test_year_end_shows_outside_holiday_slots(self, mocker, monkeypatch):
-        """A holiday on December 31st gives way to the year-end summary."""
-        controller = self._controller(mocker, monkeypatch, "18-24")
+    def test_year_end_only_within_slots(self, mocker, monkeypatch):
+        """The year-end summary follows the same slots as a holiday greeting."""
+        controller = self._controller(mocker, monkeypatch, "0-12,18-24", holiday=None)
 
-        now = pendulum.datetime(2025, 12, 31, 10, tz="Asia/Shanghai")
-        assert controller.get_current_mode(now) == "year_end"
+        def mode_at(hour):
+            return controller.get_current_mode(
+                pendulum.datetime(2025, 12, 31, hour, tz="Asia/Shanghai")
+            )
+
+        assert mode_at(9) == "year_end"
+        assert mode_at(12) == "dashboard"
+        assert mode_at(17) == "dashboard"
+        assert mode_at(18) == "year_end"
+        assert mode_at(23) == "year_end"
+
+    def test_year_end_all_day_by_default(self, mocker, monkeypatch):
+        """An empty setting keeps the year-end summary up all day."""
+        controller = self._controller(mocker, monkeypatch, "", holiday=None)
+
+        for hour in (0, 9, 15, 23):
+            now = pendulum.datetime(2025, 12, 31, hour, tz="Asia/Shanghai")
+            assert controller.get_current_mode(now) == "year_end"
+
+    def test_year_end_interval_follows_slots(self, mocker, monkeypatch):
+        """On December 31st both modes wake up at the next slot boundary."""
+        controller = self._controller(mocker, monkeypatch, "0-12,18-24", holiday=None)
+
+        now = pendulum.datetime(2025, 12, 31, 9, 30, tz="Asia/Shanghai")
+        assert controller.get_refresh_interval("year_end", now) == 2.5 * 3600 + 60
+
+        now = pendulum.datetime(2025, 12, 31, 17, 58, tz="Asia/Shanghai")
+        assert controller.get_refresh_interval("dashboard", now) == 2 * 60 + 60
 
     def test_holiday_interval_ends_with_slot(self, mocker, monkeypatch):
         """Holiday mode wakes up when its slot ends, not at midnight."""
@@ -145,11 +175,130 @@ class TestHolidayTimeSlots:
         assert controller.get_refresh_interval("dashboard", now) == 600
 
 
+class TestHolidayRotation:
+    """Tests for rotating through several special screens on the same day."""
+
+    BIRTHDAY = {"name": "Birthday", "title": "Happy Birthday!", "message": "", "icon": "birthday"}
+    ANNIVERSARY = {"name": "Anniversary", "title": "Happy Anniversary!", "message": "", "icon": ""}
+    MID_AUTUMN = {"name": "Mid-Autumn", "title": "Mid-Autumn Festival", "message": "", "icon": ""}
+
+    def _controller(self, mocker, monkeypatch, holidays, slots="", rotate=3600):
+        mocker.patch(
+            "src.core.display_controller.HolidayManager.get_holidays", return_value=holidays
+        )
+        mocker.patch("src.core.display_controller._seconds_until_midnight", return_value=99999)
+        controller = DisplayController()
+        monkeypatch.setattr(controller.config.display, "holiday_time_slots", slots)
+        monkeypatch.setattr(controller.config.display, "holiday_rotate_interval", rotate)
+        monkeypatch.setattr(controller.config.display, "mode", "dashboard")
+        monkeypatch.setattr(controller.config.display, "refresh_interval_dashboard", 600)
+        return controller
+
+    def _three(self):
+        return [self.BIRTHDAY, self.ANNIVERSARY, self.MID_AUTUMN]
+
+    def test_rotates_through_holidays(self, mocker, monkeypatch):
+        """Each holiday takes its turn, one rotation interval at a time."""
+        controller = self._controller(mocker, monkeypatch, self._three())
+
+        def name_at(hour, minute=0):
+            now = pendulum.datetime(2025, 10, 6, hour, minute, tz="Asia/Shanghai")
+            assert controller.get_current_mode(now) == "holiday"
+            return controller.get_current_holiday(now)["name"]
+
+        assert [name_at(hour) for hour in (9, 10, 11, 12)] == [
+            "Birthday",
+            "Anniversary",
+            "Mid-Autumn",
+            "Birthday",
+        ]
+        # The same screen stays up for the whole interval
+        assert name_at(9, 59) == "Birthday"
+
+    def test_rotation_only_within_slots(self, mocker, monkeypatch):
+        """Outside the slots the configured mode shows; the rotation resumes after."""
+        controller = self._controller(mocker, monkeypatch, self._three(), slots="0-12,18-24")
+
+        now = pendulum.datetime(2025, 10, 6, 14, tz="Asia/Shanghai")
+        assert controller.get_current_mode(now) == "dashboard"
+
+        now = pendulum.datetime(2025, 10, 6, 19, tz="Asia/Shanghai")
+        assert controller.get_current_mode(now) == "holiday"
+        assert controller.get_current_holiday(now)["name"] == "Anniversary"
+
+    def test_interval_wakes_for_next_turn(self, mocker, monkeypatch):
+        """Holiday mode wakes up when the next holiday's turn starts."""
+        controller = self._controller(mocker, monkeypatch, self._three(), rotate=1800)
+
+        now = pendulum.datetime(2025, 10, 6, 9, 10, tz="Asia/Shanghai")
+        # 20 minutes to 09:30, plus the one-minute margin
+        assert controller.get_refresh_interval("holiday", now) == 20 * 60 + 60
+
+        # Waking up inside the margin still waits for the following turn
+        now = pendulum.datetime(2025, 10, 6, 9, 31, tz="Asia/Shanghai")
+        assert controller.get_refresh_interval("holiday", now) == 29 * 60 + 60
+
+    def test_slot_end_beats_next_turn(self, mocker, monkeypatch):
+        """The earlier of the slot boundary and the next turn wins."""
+        controller = self._controller(
+            mocker, monkeypatch, self._three(), slots="0-12,18-24", rotate=7200
+        )
+
+        # Next turn at 12:00 coincides with the slot end
+        now = pendulum.datetime(2025, 10, 6, 11, 30, tz="Asia/Shanghai")
+        assert controller.get_refresh_interval("holiday", now) == 30 * 60 + 60
+
+        # Outside the slots only the slot boundary matters, not the rotation
+        now = pendulum.datetime(2025, 10, 6, 13, 0, tz="Asia/Shanghai")
+        assert controller.get_refresh_interval("dashboard", now) == 600
+        now = pendulum.datetime(2025, 10, 6, 17, 55, tz="Asia/Shanghai")
+        assert controller.get_refresh_interval("dashboard", now) == 5 * 60 + 60
+
+    def test_single_holiday_does_not_rotate(self, mocker, monkeypatch):
+        """One holiday stays up until midnight, as before."""
+        controller = self._controller(mocker, monkeypatch, [self.MID_AUTUMN])
+
+        now = pendulum.datetime(2025, 10, 6, 9, 10, tz="Asia/Shanghai")
+        assert controller.get_refresh_interval("holiday", now) == 99999
+        assert controller.get_current_holiday(now)["name"] == "Mid-Autumn"
+
+    def test_year_end_summary_joins_rotation(self, mocker, monkeypatch):
+        """A holiday on December 31st takes turns with the year-end summary."""
+        controller = self._controller(mocker, monkeypatch, [self.BIRTHDAY], slots="18-24")
+
+        def mode_at(hour):
+            return controller.get_current_mode(
+                pendulum.datetime(2025, 12, 31, hour, tz="Asia/Shanghai")
+            )
+
+        assert mode_at(10) == "dashboard"
+        assert [mode_at(hour) for hour in (18, 19, 20, 21)] == [
+            "holiday",
+            "year_end",
+            "holiday",
+            "year_end",
+        ]
+
+        now = pendulum.datetime(2025, 12, 31, 19, 30, tz="Asia/Shanghai")
+        assert controller.get_refresh_interval("year_end", now) == 30 * 60 + 60
+
+    def test_current_holiday_falls_back_to_first(self, mocker, monkeypatch):
+        """Asked during the year-end summary's turn, the day's first holiday is returned."""
+        controller = self._controller(mocker, monkeypatch, [self.BIRTHDAY])
+        mocker.patch(
+            "src.core.display_controller.HolidayManager.get_holiday", return_value=self.BIRTHDAY
+        )
+
+        now = pendulum.datetime(2025, 12, 31, 19, tz="Asia/Shanghai")
+        assert controller.get_current_mode(now) == "year_end"
+        assert controller.get_current_holiday(now)["name"] == "Birthday"
+
+
 class TestWallpaperInterval:
     """Tests for wallpaper mode's refresh interval, where 0 means no periodic refresh."""
 
     def _controller(self, mocker, monkeypatch, interval, name):
-        mocker.patch("src.core.display_controller.HolidayManager.get_holiday", return_value=None)
+        mocker.patch("src.core.display_controller.HolidayManager.get_holidays", return_value=[])
         mocker.patch("src.core.display_controller._seconds_until_midnight", return_value=4321)
         controller = DisplayController()
         monkeypatch.setattr(controller.config.display, "refresh_interval_wallpaper", interval)
