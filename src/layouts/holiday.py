@@ -27,53 +27,48 @@ class HolidayManager:
             now: 用于判断的时间，默认取配置时区的当前时间
         Returns:
             dict or None: 如果是节日，返回 {'name': 'Birthday', 'icon': 'cake', 'message': 'Happy Birthday!'}
-                          否则返回 None
+                          同一天有多个节日时返回第一个；否则返回 None
+        """
+        holidays = self.get_holidays(now)
+        return holidays[0] if holidays else None
+
+    def get_holidays(self, now: pendulum.DateTime | None = None) -> list[dict[str, str]]:
+        """
+        找出今天的所有节日（同一天可能有多个，例如生日、纪念日和中秋节）
+        Args:
+            now: 用于判断的时间，默认取配置时区的当前时间
+        Returns:
+            list: 按轮播顺序排列的节日（生日、纪念日、公历节日、农历节日），没有节日时为空列表
         """
         if now is None:
             now = pendulum.now(Config.hardware.timezone)
         today_str = now.format("MM-DD")
         lunar = LunarDate.from_solar_date(now.year, now.month, now.day)
 
-        # 收集所有匹配的节日
-        matched_holidays = []
+        holidays = []
 
-        # 1. 检查公历节日
+        # 1. 生日和纪念日
         if Config.personal.birthday and today_str == Config.personal.birthday:
-            matched_holidays.append("birthday")
+            holidays.append(
+                {
+                    "name": "Birthday",
+                    "title": "Happy Birthday!",
+                    "message": f"To {Config.personal.user_name}",
+                    "icon": "birthday",
+                }
+            )
 
         if Config.personal.anniversary and today_str == Config.personal.anniversary:
-            matched_holidays.append("anniversary")
+            holidays.append(
+                {
+                    "name": "Anniversary",
+                    "title": "Happy Anniversary!",
+                    "message": "Love & Peace",
+                    "icon": "heart",
+                }
+            )
 
-        # 2. 特殊情况：生日和纪念日在同一天
-        if "birthday" in matched_holidays and "anniversary" in matched_holidays:
-            return {
-                "name": "Birthday & Anniversary",
-                "title": "Double Celebration!",
-                "message": f"Happy Birthday & Anniversary, {Config.personal.user_name}!",
-                "icon": "heart",
-            }
-
-        # 3. 单独的生日或纪念日
-        holiday_data = {
-            "birthday": {
-                "name": "Birthday",
-                "title": "Happy Birthday!",
-                "message": f"To {Config.personal.user_name}",
-                "icon": "birthday",
-            },
-            "anniversary": {
-                "name": "Anniversary",
-                "title": "Happy Anniversary!",
-                "message": "Love & Peace",
-                "icon": "heart",
-            },
-        }
-
-        for holiday_key, data in holiday_data.items():
-            if holiday_key in matched_holidays:
-                return data
-
-        # 4. 其他公历节日
+        # 2. 其他公历节日
         solar_holidays = {
             "01-01": {
                 "name": "New Year",
@@ -114,9 +109,9 @@ class HolidayManager:
         }
 
         if today_str in solar_holidays:
-            return solar_holidays[today_str]
+            holidays.append(solar_holidays[today_str])
 
-        # 5. 匹配农历日期
+        # 3. 匹配农历日期
         lunar_holidays = {
             (1, 1): {
                 "name": "Spring Festival",
@@ -159,17 +154,19 @@ class HolidayManager:
         # 闰月不重复过节（例如闰五月初五不是端午）
         lunar_key = (lunar.month, lunar.day)
         if not lunar.leap and lunar_key in lunar_holidays:
-            return lunar_holidays[lunar_key]
+            holidays.append(lunar_holidays[lunar_key])
 
-        # 6. 特殊逻辑：除夕 (需要计算明天是否是正月初一)
+        # 4. 特殊逻辑：除夕 (需要计算明天是否是正月初一)
         tomorrow = now.add(days=1)
         tomorrow_lunar = LunarDate.from_solar_date(tomorrow.year, tomorrow.month, tomorrow.day)
         if tomorrow_lunar.month == 1 and tomorrow_lunar.day == 1:
-            return {
-                "name": "New Year's Eve",
-                "title": "Happy New Year's Eve",
-                "message": "Reunion Dinner",
-                "icon": "firecracker",
-            }
+            holidays.append(
+                {
+                    "name": "New Year's Eve",
+                    "title": "Happy New Year's Eve",
+                    "message": "Reunion Dinner",
+                    "icon": "firecracker",
+                }
+            )
 
-        return None
+        return holidays

@@ -7,6 +7,7 @@ Uses on-demand HTTP connections to minimize idle CPU usage.
 import logging
 from typing import Any
 
+from src.core.display_controller import DisplayController
 from src.providers import Dashboard
 
 logger = logging.getLogger(__name__)
@@ -82,11 +83,8 @@ class DataFetcher:
 
     async def _fetch_holiday(self) -> dict[str, Any]:
         """Fetch holiday data (no HTTP needed)."""
-        from src.layouts.holiday import HolidayManager
-
-        holiday_manager = HolidayManager()
-        holiday = holiday_manager.get_holiday()
-        return {"holiday": holiday}
+        # The greeting whose turn it is when today has several holidays
+        return {"holiday": DisplayController().get_current_holiday()}
 
     async def _fetch_year_end(self) -> dict[str, Any]:
         """Fetch year-end summary data with on-demand HTTP connection."""

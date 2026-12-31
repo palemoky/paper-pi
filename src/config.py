@@ -104,11 +104,22 @@ class DisplayConfig(BaseModel):
     todo_time_slots: str = Field(
         default="0-12,18-24", description="Time slots for TODO display (hour ranges)"
     )
-    # Time slots for holiday greetings (same format as todo_time_slots)
-    # Outside these hours the configured display mode is shown, even on a holiday
+    # Time slots for holiday greetings and the Dec 31st year-end summary
+    # (same format as todo_time_slots)
+    # Outside these hours the configured display mode is shown, even on those days
     holiday_time_slots: str = Field(
         default="",
-        description="Time slots for holiday greetings (hour ranges, empty = all day)",
+        description=(
+            "Time slots for holiday greetings and the year-end summary "
+            "(hour ranges, empty = all day)"
+        ),
+    )
+    # How long each screen stays up when a day has several holiday greetings
+    # (or a greeting plus the year-end summary) to rotate through
+    holiday_rotate_interval: int = Field(
+        default=3600,
+        description="Seconds each screen shows when one day has several holiday screens",
+        ge=300,
     )
     # Poetry API configuration (uses hosted API by default)
     poetry_api_url: str = Field(
@@ -142,6 +153,7 @@ class DisplayConfig(BaseModel):
             hackernews_stories_per_page=int(os.getenv("HACKERNEWS_STORIES_PER_PAGE", "5")),
             todo_time_slots=os.getenv("TODO_TIME_SLOTS", "0-12,18-24"),
             holiday_time_slots=os.getenv("HOLIDAY_TIME_SLOTS", ""),
+            holiday_rotate_interval=int(os.getenv("HOLIDAY_ROTATE_INTERVAL", "3600")),
             poetry_api_url=os.getenv("POETRY_API_URL", DEFAULT_POETRY_API_URL),
         )
 

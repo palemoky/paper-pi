@@ -64,14 +64,14 @@ class TestDataFetcher:
     @pytest.mark.asyncio
     async def test_fetch_holiday(self, fetcher):
         """Test fetching holiday data."""
-        with patch("src.layouts.holiday.HolidayManager") as MockHolidayManager:
-            mock_manager = MockHolidayManager.return_value
-            mock_manager.get_holiday.return_value = "Christmas"
+        with patch("src.core.data_fetcher.DisplayController") as MockController:
+            mock_controller = MockController.return_value
+            mock_controller.get_current_holiday.return_value = "Christmas"
 
             data = await fetcher.fetch("holiday")
 
             assert data == {"holiday": "Christmas"}
-            mock_manager.get_holiday.assert_called_once()
+            mock_controller.get_current_holiday.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_fetch_year_end(self, fetcher):
